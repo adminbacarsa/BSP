@@ -8,11 +8,13 @@ export type SupervisionCampoPulseMetrics = {
   consignasActivas: number;
 };
 
+const ETIQUETAS_INCIDENTE_LIBRO = new Set([
+  'INCIDENTE', 'SINIESTRO', 'INTRUSIÓN', 'INTRUSION', 'ROBO_HURTO', 'AUXILIO',
+]);
+
 export function isLibroIncidenteAbierto(entry: Pick<LibroGuardiaEntry, 'etiqueta' | 'estadoIncidente'>): boolean {
-  const isIncidente =
-    entry.etiqueta === 'INCIDENTE'
-    || entry.etiqueta === 'SINIESTRO'
-    || !!entry.estadoIncidente;
+  const tag = String(entry.etiqueta || '').trim().toUpperCase();
+  const isIncidente = ETIQUETAS_INCIDENTE_LIBRO.has(tag) || !!entry.estadoIncidente;
   return isIncidente && entry.estadoIncidente !== 'CERRADO';
 }
 

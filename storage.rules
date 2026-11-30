@@ -106,8 +106,29 @@ service firebase.storage {
       allow read, write: if isSignedIn();
     }
 
+    function tokenEmpresaId() {
+      return isSignedIn() && request.auth.token.empresaId is string
+        ? request.auth.token.empresaId
+        : '';
+    }
+
+    function puedeLibroEmpresa(empresaId) {
+      return isSignedIn() && (
+        isSuperAdmin()
+        || request.auth.token.allEmpresas == true
+        || (tokenEmpresaId() != '' && tokenEmpresaId() == empresaId)
+      );
+    }
+
+    // Fotos nuevas: libro_guardia/{empresaId}/{objetivo}/{archivo}
+    match /libro_guardia/{empresaId}/{objectiveId}/{fileName} {
+      allow read, write: if puedeLibroEmpresa(empresaId);
+    }
+
+    // Archivos ya subidos, sin carpeta de empresa. Se leen; no se escriben más.
     match /libro_guardia/{objectiveId}/{fileName} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
     match /supervision_visitas/{objectiveId}/{fileName} {

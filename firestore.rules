@@ -272,6 +272,29 @@ service cloud.firestore {
       return isClientUser() && clientUserEmpresaId() != '' && data.get('empresaId', '') == clientUserEmpresaId();
     }
 
+    function clientLeeLibro(data) {
+      return isClientUser()
+        && clientUserClientId() != ''
+        && data.get('clientId', '') == clientUserClientId()
+        && docEmpresaId(data) != ''
+        && (clientUserEmpresaId() == '' || docEmpresaId(data) == clientUserEmpresaId());
+    }
+
+    // Guardia: la list query tiene que traer where empresaId == claim. Sin claim no hay lectura cruzada.
+    function portalLeeEmpresa(data) {
+      return isPortalGuardia()
+        && claimEmpresaId() != ''
+        && docEmpresaId(data) == claimEmpresaId();
+    }
+
+    function libroTenantRead(data) {
+      return isSuperAdmin()
+        || claimAllEmpresas()
+        || (isAdmin() && tenantMatches(data))
+        || portalLeeEmpresa(data)
+        || clientLeeLibro(data);
+    }
+
     function clientUserMatchesSolicitud(data) {
       return isClientUser() && clientUserClientId() == data.get('clientId', '');
     }
@@ -766,15 +789,29 @@ service cloud.firestore {
     }
 
     match /libro_guardia/{entryId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null;
-      allow update, delete: if isAdmin();
+      allow read: if libroTenantRead(resource.data);
+      allow create: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(request.resource.data) && docEmpresaId(request.resource.data) != '')
+        || portalLeeEmpresa(request.resource.data)
+        || clientLeeLibro(request.resource.data);
+      allow update: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(resource.data) && tenantMatches(request.resource.data));
+      allow delete: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(resource.data));
     }
 
     match /personal_autorizado/{docId} {
-      allow read: if request.auth != null;
-      allow create: if isAdmin() || isClientUser();
-      allow update, delete: if isAdmin() || isClientUser();
+      allow read: if libroTenantRead(resource.data);
+      allow create: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(request.resource.data) && docEmpresaId(request.resource.data) != '')
+        || portalLeeEmpresa(request.resource.data)
+        || clientLeeLibro(request.resource.data);
+      allow update: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(resource.data) && tenantMatches(request.resource.data))
+        || (clientLeeLibro(resource.data) && clientLeeLibro(request.resource.data));
+      allow delete: if isSuperAdmin()
+        || (isAdmin() && tenantMatches(resource.data))
+        || clientLeeLibro(resource.data);
     }
 
     match /client_users/{userId} {

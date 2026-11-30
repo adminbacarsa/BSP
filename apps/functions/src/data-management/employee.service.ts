@@ -118,7 +118,12 @@ export class EmployeeService {
               }
 
               // 2. Asignar Rol
-              await auth.setCustomUserClaims(uid, { role: 'employee' });
+              const empresaId = String(row.empresaId || '').trim();
+              await auth.setCustomUserClaims(uid, {
+                role: 'employee',
+                type: 'employee',
+                ...(empresaId ? { empresaId } : {}),
+              });
 
               // 3. Preparar Datos para Firestore
               const employeeData: any = {

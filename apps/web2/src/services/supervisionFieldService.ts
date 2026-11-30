@@ -8,6 +8,7 @@ export type LibroGuardiaEntry = {
   id?: string;
   objectiveId: string;
   clientId?: string;
+  empresaId?: string;
   objetivoNombre?: string;
   clientName?: string;
   type: string;
@@ -80,11 +81,13 @@ const CONSIGNA_LECTURAS = 'objetivo_consigna_lecturas';
 
 export const supervisionFieldService = {
   subscribeLibroByObjectives(
+    empresaId: string,
     objectiveIds: string[],
     onData: (items: LibroGuardiaEntry[]) => void,
     maxPerObjective = 80,
   ): () => void {
-    if (!objectiveIds.length) {
+    const tenant = empresaId.trim();
+    if (!tenant || !objectiveIds.length) {
       onData([]);
       return () => {};
     }
@@ -109,6 +112,7 @@ export const supervisionFieldService = {
     chunks.forEach((ids, idx) => {
       const q = query(
         collection(db, LIBRO),
+        where('empresaId', '==', tenant),
         where('objectiveId', 'in', ids),
         orderBy('createdAt', 'desc'),
         limit(maxPerObjective),

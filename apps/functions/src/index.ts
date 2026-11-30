@@ -1330,6 +1330,35 @@ export const syncSystemUserClaims = functions.https.onCall(async (data, context)
   return { ok: true, uid: targetUid, role, empresaId: claims.empresaId || null, empresaIds: claims.empresaIds || [] };
 });
 
+/** Sella empresaId en el token del guardia para que el libro no se lea cruzando empresas. */
+export const syncEmpleadoEmpresaClaim = functions.https.onCall(async (_data, context) => {
+  if (!context.auth?.uid) {
+    throw new functions.https.HttpsError('unauthenticated', 'Autenticación requerida');
+  }
+  const uid = context.auth.uid;
+  const db = admin.firestore();
+  const sys = await db.collection('system_users').doc(uid).get();
+  if (sys.exists) return { ok: true, skipped: 'system_user' };
+
+  const emps = await db.collection('empleados').where('uid', '==', uid).limit(1).get();
+  if (emps.empty) {
+    throw new functions.https.HttpsError('not-found', 'Legajo no vinculado a este usuario.');
+  }
+  const empresaId = String(emps.docs[0].data().empresaId || '').trim();
+  if (!empresaId) {
+    throw new functions.https.HttpsError('failed-precondition', 'El legajo no tiene empresa.');
+  }
+  const user = await admin.auth().getUser(uid);
+  const prev = user.customClaims || {};
+  await admin.auth().setCustomUserClaims(uid, {
+    ...prev,
+    role: prev.role || 'employee',
+    type: prev.type || 'EMPLOYEE',
+    empresaId,
+  });
+  return { ok: true, empresaId };
+});
+
 /** Roles que pueden ejecutar limpieza masiva (coincide con ids en `roles` / `system_users.role`). */
 function normalizeSystemRole(role: unknown): string {
   return String(role ?? "").trim().toUpperCase().replace(/\s+/g, "_");

@@ -474,6 +474,7 @@ function AgendaTab({ objetivo, clienteUser }: { objetivo: ObjetivoInfo; clienteU
       await addDoc(collection(db, 'visitas_programadas'), {
         objectiveId: objetivo.id,
         clientId: clienteUser.clientId,
+        empresaId: clienteUser.empresaId || '',
         tipo: form.tipo,
         nombre: form.nombre.trim(),
         dni: form.dni.trim() || null,
@@ -755,11 +756,17 @@ function GestionObjetivoScreen({
   const [accesosHoy, setAccesosHoy] = useState(0);
 
   useEffect(() => {
+    const empresaId = String(clienteUser.empresaId || '').trim();
+    const clientId = String(clienteUser.clientId || '').trim();
+    if (!empresaId || !clientId) { setAccesosHoy(0); return; }
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
     const q = query(
       collection(db, 'libro_guardia'),
+      where('empresaId', '==', empresaId),
+      where('clientId', '==', clienteUser.clientId),
       where('objectiveId', '==', objetivo.id),
-      where('type', 'in', ['ingreso', 'egreso'])
+      where('type', 'in', ['ingreso', 'egreso']),
+      orderBy('createdAt', 'desc')
     );
     return onSnapshotFresh(q, snap => {
       setAccesosHoy(snap.docs.filter(d => {
@@ -769,7 +776,7 @@ function GestionObjetivoScreen({
         return dt >= hoy;
       }).length);
     });
-  }, [objetivo.id]);
+  }, [objetivo.id, clienteUser.empresaId, clienteUser.clientId]);
 
   const [personal, setPersonal] = useState<PersonalAutorizado[]>([]);
   const [accesos, setAccesos] = useState<AccesoEntry[]>([]);
@@ -785,22 +792,32 @@ function GestionObjetivoScreen({
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const empresaId = String(clienteUser.empresaId || '').trim();
+    const clientId = String(clienteUser.clientId || '').trim();
+    if (!empresaId || !clientId) { setPersonal([]); return; }
     const q = query(
       collection(db, 'personal_autorizado'),
+      where('empresaId', '==', empresaId),
+      where('clientId', '==', clienteUser.clientId),
       where('objectiveId', '==', objetivo.id),
       where('activo', '==', true)
     );
     return onSnapshotFresh(q, snap => {
       setPersonal(snap.docs.map(d => ({ id: d.id, ...d.data() } as PersonalAutorizado)));
     });
-  }, [objetivo.id]);
+  }, [objetivo.id, clienteUser.empresaId, clienteUser.clientId]);
 
   useEffect(() => {
     if (activeTab !== 'accesos') return;
+    const empresaId = String(clienteUser.empresaId || '').trim();
+    const clientId = String(clienteUser.clientId || '').trim();
+    if (!empresaId || !clientId) { setAccesos([]); return; }
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
     const q = query(
       collection(db, 'libro_guardia'),
+      where('empresaId', '==', empresaId),
+      where('clientId', '==', clienteUser.clientId),
       where('objectiveId', '==', objetivo.id),
       where('type', 'in', ['ingreso', 'egreso']),
       orderBy('createdAt', 'desc')
@@ -814,7 +831,7 @@ function GestionObjetivoScreen({
         });
       setAccesos(entries);
     });
-  }, [activeTab, objetivo.id]);
+  }, [activeTab, objetivo.id, clienteUser.empresaId, clienteUser.clientId]);
 
   const personalFiltrado = personal.filter(p => {
     const q = filtro.toLowerCase();
@@ -822,12 +839,13 @@ function GestionObjetivoScreen({
   });
 
   const handleAdd = async () => {
-    if (!formData.nombre.trim()) return;
+    if (!formData.nombre.trim() || !clienteUser.empresaId) return;
     setSaving(true);
     try {
       await addDoc(collection(db, 'personal_autorizado'), {
         objectiveId: objetivo.id,
         clientId: clienteUser.clientId,
+        empresaId: clienteUser.empresaId || '',
         nombre: formData.nombre.trim(),
         dni: formData.dni.trim() || null,
         legajo: formData.legajo.trim() || null,
@@ -869,13 +887,14 @@ function GestionObjetivoScreen({
   };
 
   const handleCsvConfirm = async () => {
-    if (!csvRows || csvRows.length === 0) return;
+    if (!csvRows || csvRows.length === 0 || !clienteUser.empresaId) return;
     setCsvImporting(true);
     try {
       for (const row of csvRows) {
         await addDoc(collection(db, 'personal_autorizado'), {
           objectiveId: objetivo.id,
           clientId: clienteUser.clientId,
+          empresaId: clienteUser.empresaId,
           nombre: row.nombre,
           dni: row.dni || null,
           legajo: row.legajo || null,

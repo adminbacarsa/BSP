@@ -23,12 +23,12 @@ export function useSupervisionCampoPulse(
   const [consignas, setConsignas] = useState<ObjetivoConsigna[]>([]);
 
   useEffect(() => {
-    if (!objectiveIds.length) {
+    if (!empresaId || !objectiveIds.length) {
       setLibro([]);
       return;
     }
-    return supervisionFieldService.subscribeLibroByObjectives(objectiveIds, setLibro, 50);
-  }, [objectiveIds]);
+    return supervisionFieldService.subscribeLibroByObjectives(empresaId, objectiveIds, setLibro, 50);
+  }, [empresaId, objectiveIds]);
 
   useEffect(() => {
     if (!empresaId) {

@@ -40,7 +40,11 @@ export class AuthService {
 
     // 2. Asignar Custom Claims (Rol)
     try {
-      await authInstance.setCustomUserClaims(employeeUid, { role });
+      await authInstance.setCustomUserClaims(employeeUid, {
+        role,
+        type: 'employee',
+        ...(profileData.empresaId ? { empresaId: profileData.empresaId } : {}),
+      });
     } catch (error) {
       console.error(`[CLAIMS_ERROR] Failed to set claims.`, error);
       await authInstance.deleteUser(employeeUid); // Rollback

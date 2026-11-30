@@ -1,12 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import Head from 'next/head';
-import { db, auth, storage, onSnapshotFresh } from '@/lib/firebase';
+import { signInWithEmailAndPassword, onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { db, auth, functions, storage, onSnapshotFresh } from '@/lib/firebase';
 import {
   collection, query, where, orderBy,
-  addDoc, deleteDoc, serverTimestamp, getDocs, getDoc, doc, Timestamp, setDoc
+  addDoc, updateDoc, serverTimestamp, getDocs, getDoc, doc, Timestamp, setDoc
 } from 'firebase/firestore';
-import { signInWithEmailAndPassword, onAuthStateChanged, signOut, User } from 'firebase/auth';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import {
+  abreIncidenteLibro,
+  alertaCentroControl,
+  claveAcceso,
+  elegirTurnoActivo,
+  estadoEnObjetivo,
+  fechaDe,
+  quienesAdentro,
+  rangoLibro,
+  rutaArchivoLibro,
+  textoRelevo,
+  empresaDelObjetivo,
+  type TurnoLibro,
+} from '@/lib/libroGuardia/libroGuardia';
 import {
   ShieldCheck, LogOut, Mic, MicOff, Camera, Image as ImageIcon,
   AlertTriangle, ArrowRightCircle, ArrowLeftCircle, Navigation,
@@ -32,6 +47,8 @@ interface LibroEntry {
   imageUrl?: string;
   audioUrl?: string;
   transcription?: string;
+  lat?: number;
+  lng?: number;
   empleadoNombre?: string;
   createdAt: any;
   // Control de acceso
@@ -41,6 +58,7 @@ interface LibroEntry {
   personaId?: string;
   personaTipo?: 'empleado' | 'visitante' | 'vehiculo';
   autorizado?: boolean;
+  estadoIncidente?: 'ABIERTO' | 'EN_CURSO' | 'CERRADO';
 }
 
 interface PersonaEncontrada {
@@ -491,8 +509,8 @@ const GRUPO_META: Record<string, { dot: string; activeCls: string }> = {
   'Administrativo':   { dot: 'bg-slate-400',   activeCls: 'bg-slate-600 border-slate-600 text-white'    },
 };
 
-function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, objectiveId, turno, objetivo }: {
-  onSave: () => void; onClose: () => void; empleadoNombre: string;
+function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empresaId, objectiveId, turno, objetivo }: {
+  onSave: () => void; onClose: () => void; empleadoNombre: string; empleadoId: string; empresaId: string;
   objectiveId: string; turno: TurnoActivo | null; objetivo: ObjetivoInfo;
 }) {
   const [tipo,         setTipo]         = useState<EntryType>('novedad');
@@ -564,33 +582,92 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, objectiveId, turno
 
   const stopRecording = () => { mediaRecRef.current?.stop(); speechRef.current?.stop(); setRecording(false); };
 
+  const ubicacionActual = () => new Promise<{ lat: number; lng: number } | null>(resolve => {
+    if (!navigator.geolocation) { resolve(null); return; }
+    navigator.geolocation.getCurrentPosition(
+      p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 20000 },
+    );
+  });
+
   const handleSave = async () => {
-    if (!texto.trim() && !imageFile && !audioBlob && !transcription.trim()) { alert('Agregá descripción, foto o audio.'); return; }
+    const descripcion = texto.trim() || transcription.trim();
+    if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar.'); return; }
+    if (!descripcion && !imageFile && !audioBlob) { alert('Agregá descripción, foto o audio.'); return; }
     setSaving(true);
     try {
       const ts = Date.now();
-      let imgUrl: string | undefined; let audUrl: string | undefined;
+      let imgUrl: string | undefined;
+      let audUrl: string | undefined;
       if (imageFile) {
-        try { const r = ref(storage, `libro_guardia/${objectiveId}/${ts}_img`); await uploadBytes(r, imageFile); imgUrl = await getDownloadURL(r); } catch { /* opcional */ }
+        try {
+          const r = ref(storage, rutaArchivoLibro(empresaId, objectiveId, `${ts}_img`));
+          await uploadBytes(r, imageFile);
+          imgUrl = await getDownloadURL(r);
+        } catch (e: any) {
+          alert('No se pudo subir la foto. La entrada no se guardó. ' + (e?.message || ''));
+          return;
+        }
       }
       if (audioBlob) {
-        try { const ext = audioBlob.type.includes('mp4') ? 'm4a' : 'webm'; const r = ref(storage, `libro_guardia/${objectiveId}/${ts}_audio.${ext}`); await uploadBytes(r, audioBlob); audUrl = await getDownloadURL(r); } catch { /* opcional */ }
+        try {
+          const ext = audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
+          const r = ref(storage, rutaArchivoLibro(empresaId, objectiveId, `${ts}_audio.${ext}`));
+          await uploadBytes(r, audioBlob);
+          audUrl = await getDownloadURL(r);
+        } catch (e: any) {
+          alert('No se pudo subir el audio. La entrada no se guardó. ' + (e?.message || ''));
+          return;
+        }
       }
+      const abre = abreIncidenteLibro(tipo, etiqueta, gravedad);
+      const punto = (tipo === 'ronda' || tipo === 'sos') ? await ubicacionActual() : null;
       await addDoc(collection(db, 'libro_guardia'), {
         objectiveId,
+        empresaId,
         clientId:       turno?.clientId     || objetivo.clientId    || '',
         objetivoNombre: objetivo.name       || turno?.objectiveName || '',
         clientName:     objetivo.clientName || turno?.clientName    || '',
         shiftId:        turno?.id           || '',
-        employeeId:     auth.currentUser?.uid || '',
+        employeeId:     empleadoId || auth.currentUser?.uid || '',
+        empleadoUid:    auth.currentUser?.uid || '',
         empleadoNombre, type: tipo, etiqueta, gravedad,
-        text:           texto.trim() || transcription.trim() || '',
+        text:           descripcion,
         ...(accion.trim() && { accionTomada: accion.trim() }),
         ...(imgUrl        && { imageUrl: imgUrl }),
         ...(audUrl        && { audioUrl: audUrl }),
         ...(transcription && { transcription }),
+        ...(punto && { lat: punto.lat, lng: punto.lng }),
+        ...(abre && { estadoIncidente: 'ABIERTO' as const }),
+        origen: 'LIBRO_GUARDIA',
         createdAt: serverTimestamp(),
       });
+      if (alertaCentroControl(tipo, etiqueta, gravedad)) {
+        try {
+          await addDoc(collection(db, 'novedades'), {
+            type: 'LIBRO_SOS',
+            status: 'PENDIENTE',
+            source: 'LIBRO_GUARDIA',
+            empresaId,
+            objectiveId,
+            objectiveName: objetivo.name || turno?.objectiveName || '',
+            clientId: turno?.clientId || objetivo.clientId || '',
+            clientName: objetivo.clientName || turno?.clientName || '',
+            shiftId: turno?.id || '',
+            employeeId: empleadoId || auth.currentUser?.uid || '',
+            employeeName: empleadoNombre,
+            title: `${etiqueta || 'SOS'} · ${objetivo.name}`,
+            description: descripcion || 'Alerta desde el libro de guardia',
+            etiqueta,
+            gravedad,
+            ...(punto && { lat: punto.lat, lng: punto.lng }),
+            createdAt: serverTimestamp(),
+          });
+        } catch {
+          alert('La entrada quedó en el libro. No se pudo avisar al centro de control.');
+        }
+      }
       onSave(); onClose();
     } catch (e: any) { alert('Error al guardar: ' + (e?.message || e)); } finally { setSaving(false); }
   };
@@ -899,10 +976,10 @@ function DNIScannerModal({ onResult, onClose }: {
 
 // ─── Control de Acceso ────────────────────────────────────────────────────────
 
-function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entries, empleadoNombre, isAdmin }: {
+function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entries, empleadoNombre, empleadoId, empresaId, isAdmin }: {
   onSave: () => void; onClose: () => void; objectiveId: string;
   turno: TurnoActivo | null; objetivo: ObjetivoInfo;
-  entries: LibroEntry[]; empleadoNombre: string; isAdmin: boolean;
+  entries: LibroEntry[]; empleadoNombre: string; empleadoId: string; empresaId: string; isAdmin: boolean;
 }) {
   const [modo,          setModo]          = useState<'persona' | 'vehiculo'>('persona');
   const [busqueda,      setBusqueda]      = useState('');
@@ -922,6 +999,7 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
   const [nuevoLegajo,   setNuevoLegajo]   = useState('');
   const [nuevoTipo,     setNuevoTipo]     = useState<'empleado' | 'vehiculo' | 'visitante'>('empleado');
   const [nuevoCargo,    setNuevoCargo]    = useState('');
+  const [nuevoPatente,  setNuevoPatente]  = useState('');
   const [guardandoAuth, setGuardandoAuth] = useState(false);
   const [csvRows,       setCsvRows]       = useState<any[] | null>(null);
   const [importando,    setImportando]    = useState(false);
@@ -931,30 +1009,32 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
 
   // Cargar personal autorizado del objetivo
   useEffect(() => {
-    getDocs(query(collection(db, 'personal_autorizado'), where('objectiveId', '==', objectiveId)))
+    if (!empresaId) return;
+    getDocs(query(
+      collection(db, 'personal_autorizado'),
+      where('empresaId', '==', empresaId),
+      where('objectiveId', '==', objectiveId),
+    ))
       .then(snap => setAutorizados(
         snap.docs.map(d => ({ id: d.id, ...d.data() } as PersonalAutorizado)).filter(a => a.activo !== false)
       )).catch(() => {});
-  }, [objectiveId]);
+  }, [objectiveId, empresaId]);
 
   const accesosDehoy = entries
     .filter(e => e.type === 'ingreso' || e.type === 'egreso')
     .slice().sort((a, b) => (toDate(b.createdAt)?.getTime() || 0) - (toDate(a.createdAt)?.getTime() || 0));
 
-  const getEstado = (id: string): 'ADENTRO' | 'AFUERA' => {
-    const propios = accesosDehoy.filter(e => e.identificador === id);
-    return !propios.length || propios[0].type === 'egreso' ? 'AFUERA' : 'ADENTRO';
-  };
+  const getEstado = (id: string): 'ADENTRO' | 'AFUERA' => estadoEnObjetivo(accesosDehoy, id);
 
   const resetBusqueda = () => { setEncontrado(null); setSinResultados(false); setNombreManual(''); };
 
-  // Busca en la lista de autorizados del objetivo (client-side)
   const buscarEnLista = (txt: string): PersonaEncontrada | null => {
     const q = txt.toLowerCase().trim();
+    const qClave = claveAcceso(txt);
     const found = autorizados.find(a =>
-      (a.dni    && a.dni.toLowerCase()            === q) ||
+      (a.dni && a.dni.toLowerCase() === q) ||
       (a.legajo && String(a.legajo).toLowerCase() === q) ||
-      (a.patente && a.patente.toLowerCase()       === q) ||
+      (a.patente && claveAcceso(a.patente) === qClave) ||
       (a.nombre && a.nombre.toLowerCase().includes(q))
     );
     if (!found) return null;
@@ -971,9 +1051,9 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
     const txt = busqueda.trim(); if (!txt) return;
 
     if (modo === 'vehiculo') {
-      const patente = txt.toUpperCase();
-      const enLista = autorizados.find(a => a.patente?.toUpperCase() === patente);
-      setEncontrado({ nombre: patente, identificador: patente, identificadorTipo: 'patente', tipo: 'vehiculo', autorizado: !!enLista, extra: enLista?.cargo || '' });
+      const patente = claveAcceso(txt);
+      const enLista = autorizados.find(a => a.patente && claveAcceso(a.patente) === patente);
+      setEncontrado({ nombre: enLista?.nombre || patente, identificador: patente, identificadorTipo: 'patente', tipo: 'vehiculo', autorizado: !!enLista, extra: enLista?.cargo || '' });
       setSinResultados(false); return;
     }
 
@@ -984,11 +1064,7 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
     // 2. Colección empleados (persona conocida pero no autorizada para este objetivo)
     setBuscando(true); resetBusqueda();
     try {
-      const tenantEmpresaId = String(objetivo.empresaId ?? '').trim();
-      const empCol = tenantEmpresaId
-        ? query(collection(db, 'empleados'), where('empresaId', '==', tenantEmpresaId))
-        : collection(db, 'empleados');
-      const snap = await getDocs(empCol);
+      const snap = await getDocs(query(collection(db, 'empleados'), where('empresaId', '==', empresaId)));
       const q = txt.toLowerCase(); let found: PersonaEncontrada | null = null;
       for (const d of snap.docs) {
         const data = d.data();
@@ -1021,11 +1097,7 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
     if (enLista) { setEncontrado(enLista); setSinResultados(false); return; }
     setBuscando(true); resetBusqueda();
     try {
-      const tenantEmpresaId = String(objetivo.empresaId ?? '').trim();
-      const empCol = tenantEmpresaId
-        ? query(collection(db, 'empleados'), where('empresaId', '==', tenantEmpresaId))
-        : collection(db, 'empleados');
-      const snap = await getDocs(empCol);
+      const snap = await getDocs(query(collection(db, 'empleados'), where('empresaId', '==', empresaId)));
       let found: PersonaEncontrada | null = null;
       for (const d of snap.docs) {
         const emp = d.data();
@@ -1044,16 +1116,21 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
 
   const registrar = async () => {
     const nombre = encontrado?.nombre || nombreManual.trim();
-    const identificador = encontrado?.identificador || busqueda.trim();
+    const identificador = encontrado?.identificadorTipo === 'patente' || modo === 'vehiculo'
+      ? claveAcceso(encontrado?.identificador || busqueda)
+      : (encontrado?.identificador || busqueda.trim());
     if (!nombre) return;
+    if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar el acceso.'); return; }
     const accion: 'ingreso' | 'egreso' = encontrado
       ? (getEstado(encontrado.identificador) === 'ADENTRO' ? 'egreso' : 'ingreso') : 'ingreso';
     setSaving(true);
     try {
       await addDoc(collection(db, 'libro_guardia'), {
         objectiveId, clientId: turno?.clientId || objetivo.clientId || '',
+        empresaId,
         objetivoNombre: objetivo.name || '', clientName: objetivo.clientName || '',
-        shiftId: turno?.id || '', employeeId: auth.currentUser?.uid || '',
+        shiftId: turno?.id || '', employeeId: empleadoId || auth.currentUser?.uid || '',
+        empleadoUid: auth.currentUser?.uid || '',
         empleadoNombre, type: accion, etiqueta: 'ACCESO',
         gravedad: encontrado?.autorizado ? 'BAJA' : (sinResultados ? 'MEDIA' : 'MEDIA'),
         text: `${accion === 'ingreso' ? 'Ingreso' : 'Egreso'} · ${nombre}`,
@@ -1104,20 +1181,24 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
   };
 
   const importarCSV = async () => {
-    if (!csvRows?.length) return;
+    if (!csvRows?.length || !empresaId) return;
     setImportando(true);
     try {
       for (const row of csvRows) {
         await addDoc(collection(db, 'personal_autorizado'), {
-          objectiveId, clientId: objetivo.clientId || '',
+          objectiveId, clientId: objetivo.clientId || '', empresaId,
           nombre: row.nombre, tipo: row.tipo, cargo: row.cargo,
           ...(row.dni     && { dni: row.dni }),
           ...(row.legajo  && { legajo: row.legajo }),
-          ...(row.patente && { patente: row.patente }),
+          ...(row.patente && { patente: claveAcceso(row.patente) }),
           activo: true, creadoEn: serverTimestamp(), creadoPor: auth.currentUser?.uid || '',
         });
       }
-      await getDocs(query(collection(db, 'personal_autorizado'), where('objectiveId', '==', objectiveId)))
+      await getDocs(query(
+        collection(db, 'personal_autorizado'),
+        where('empresaId', '==', empresaId),
+        where('objectiveId', '==', objectiveId),
+      ))
         .then(snap => setAutorizados(snap.docs.map(d => ({ id: d.id, ...d.data() } as PersonalAutorizado)).filter(a => a.activo !== false)));
       setCsvRows(null);
     } catch (e: any) { alert('Error al importar: ' + e.message); }
@@ -1125,32 +1206,36 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
   };
 
   const agregarAutorizado = async (desde?: PersonaEncontrada) => {
-    const nombre = desde?.nombre || nuevoNombre.trim(); if (!nombre) return;
+    const nombre = desde?.nombre || nuevoNombre.trim(); if (!nombre || !empresaId) return;
     setGuardandoAuth(true);
     try {
       const payload: any = {
-        objectiveId, clientId: objetivo.clientId || '', nombre,
+        objectiveId, clientId: objetivo.clientId || '', empresaId, nombre,
         tipo: desde?.tipo === 'vehiculo' ? 'vehiculo' : nuevoTipo,
         cargo: desde?.extra || nuevoCargo.trim(),
         activo: true, creadoEn: serverTimestamp(), creadoPor: auth.currentUser?.uid || '',
       };
       if (desde?.identificadorTipo === 'dni')    payload.dni    = desde.identificador;
       if (desde?.identificadorTipo === 'legajo') payload.legajo = desde.identificador;
-      if (desde?.identificadorTipo === 'patente')payload.patente= desde.identificador;
-      if (!desde && nuevoDNI.trim())    payload.dni    = nuevoDNI.trim();
-      if (!desde && nuevoLegajo.trim()) payload.legajo = nuevoLegajo.trim();
+      if (desde?.identificadorTipo === 'patente') payload.patente = desde.identificador;
+      if (!desde && nuevoTipo === 'vehiculo' && nuevoPatente.trim()) payload.patente = claveAcceso(nuevoPatente);
+      if (!desde && nuevoTipo !== 'vehiculo' && nuevoDNI.trim()) payload.dni = nuevoDNI.trim();
+      if (!desde && nuevoTipo !== 'vehiculo' && nuevoLegajo.trim()) payload.legajo = nuevoLegajo.trim();
       const ref2 = await addDoc(collection(db, 'personal_autorizado'), payload);
       const newA: PersonalAutorizado = { id: ref2.id, ...payload };
       setAutorizados(prev => [...prev, newA]);
       if (desde && encontrado) setEncontrado({ ...encontrado, autorizado: true });
-      setNuevoNombre(''); setNuevoDNI(''); setNuevoLegajo(''); setNuevoCargo(''); setNuevoTipo('empleado');
+      setNuevoNombre(''); setNuevoDNI(''); setNuevoLegajo(''); setNuevoCargo(''); setNuevoPatente(''); setNuevoTipo('empleado');
     } catch (e: any) { alert('Error: ' + e.message); }
     finally { setGuardandoAuth(false); }
   };
 
   const quitarAutorizado = async (id: string) => {
     if (!confirm('¿Quitar de autorizados?')) return;
-    try { await deleteDoc(doc(db, 'personal_autorizado', id)); setAutorizados(prev => prev.filter(a => a.id !== id)); }
+    try {
+      await updateDoc(doc(db, 'personal_autorizado', id), { activo: false });
+      setAutorizados(prev => prev.filter(a => a.id !== id));
+    }
     catch (e: any) { alert('Error: ' + e.message); }
   };
 
@@ -1158,13 +1243,7 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
   const accionBtn = estado === 'ADENTRO' ? 'egreso' : 'ingreso';
 
   // Quién está adentro ahora
-  const adentroAhora: LibroEntry[] = [];
-  const seen = new Set<string>();
-  for (const e of [...accesosDehoy].reverse()) {
-    if (!e.identificador || seen.has(e.identificador)) continue;
-    seen.add(e.identificador);
-    if (e.type === 'ingreso') adentroAhora.push(e);
-  }
+  const adentroAhora = quienesAdentro(accesosDehoy);
 
   if (exito) return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
@@ -1414,17 +1493,24 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
                       <input value={nuevoNombre} onChange={e => setNuevoNombre(e.target.value)} placeholder="Nombre *"
                         className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
                       <div className="grid grid-cols-2 gap-2">
-                        <input value={nuevoTipo === 'vehiculo' ? '' : nuevoDNI} onChange={e => setNuevoDNI(e.target.value)}
-                          placeholder={nuevoTipo === 'vehiculo' ? 'Patente' : 'DNI'}
-                          className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
-                        <input value={nuevoTipo === 'vehiculo' ? '' : nuevoLegajo} onChange={e => setNuevoLegajo(e.target.value)}
-                          placeholder={nuevoTipo === 'vehiculo' ? '—' : 'Legajo'}
-                          disabled={nuevoTipo === 'vehiculo'}
-                          className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all disabled:opacity-40" />
+                        {nuevoTipo === 'vehiculo' ? (
+                          <input value={nuevoPatente} onChange={e => setNuevoPatente(e.target.value.toUpperCase())}
+                            placeholder="Patente *"
+                            className="col-span-2 px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
+                        ) : (
+                          <>
+                            <input value={nuevoDNI} onChange={e => setNuevoDNI(e.target.value)}
+                              placeholder="DNI"
+                              className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
+                            <input value={nuevoLegajo} onChange={e => setNuevoLegajo(e.target.value)}
+                              placeholder="Legajo"
+                              className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
+                          </>
+                        )}
                       </div>
                       <input value={nuevoCargo} onChange={e => setNuevoCargo(e.target.value)} placeholder="Cargo / Sector (opcional)"
                         className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-800 placeholder-slate-300 outline-none focus:border-indigo-400 transition-all" />
-                      <button onClick={() => agregarAutorizado()} disabled={guardandoAuth || !nuevoNombre.trim()}
+                      <button onClick={() => agregarAutorizado()} disabled={guardandoAuth || !nuevoNombre.trim() || (nuevoTipo === 'vehiculo' && !nuevoPatente.trim())}
                         className="w-full py-3 rounded-xl bg-indigo-600 text-white font-black text-sm active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2">
                         {guardandoAuth ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
                         Agregar autorizado
@@ -1491,7 +1577,11 @@ function AccesoRapidoPanel({ onSave, onClose, objectiveId, turno, objetivo, entr
 
 // ─── Tarjeta de entrada ────────────────────────────────────────────────────────
 
-function EntradaCard({ entry }: { entry: LibroEntry }) {
+function EntradaCard({ entry, isAdmin, onCerrarIncidente }: {
+  entry: LibroEntry;
+  isAdmin?: boolean;
+  onCerrarIncidente?: (id: string) => void;
+}) {
   const cfg  = typeConfig(entry.type);
   const Icon = cfg.icon;
   const ecfg = entry.etiqueta ? etiquetaCfg(entry.etiqueta) : null;
@@ -1513,6 +1603,15 @@ function EntradaCard({ entry }: { entry: LibroEntry }) {
           <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border flex items-center gap-1 ${gcfg.cls}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${gcfg.dot}`} />{gcfg.label}
           </span>
+        )}
+        {entry.estadoIncidente && (
+          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${entry.estadoIncidente === 'CERRADO' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
+            {entry.estadoIncidente === 'EN_CURSO' ? 'En curso' : entry.estadoIncidente === 'CERRADO' ? 'Cerrado' : 'Abierto'}
+          </span>
+        )}
+        {entry.autorizado === true && <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-emerald-700 bg-emerald-50 border-emerald-200">Autorizado</span>}
+        {entry.autorizado === false && (entry.type === 'ingreso' || entry.type === 'egreso') && (
+          <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-amber-700 bg-amber-50 border-amber-200">No autorizado</span>
         )}
         <span className="text-xs text-slate-400 ml-auto font-medium">{fmtEntryTime(entry.createdAt)}</span>
         <span className="text-[10px] text-slate-300">{fmtEntryDate(entry.createdAt)}</span>
@@ -1538,8 +1637,19 @@ function EntradaCard({ entry }: { entry: LibroEntry }) {
             {entry.transcription && <p className="text-[11px] text-slate-400 italic">"{entry.transcription}"</p>}
           </div>
         )}
+        {typeof entry.lat === 'number' && typeof entry.lng === 'number' && (
+          <p className="text-[11px] text-slate-500 flex items-center gap-1">
+            <MapPin size={11} /> {entry.lat.toFixed(5)}, {entry.lng.toFixed(5)}
+          </p>
+        )}
         {entry.empleadoNombre && (
           <p className="text-[11px] text-slate-300 pt-1 border-t border-slate-50">{entry.empleadoNombre}</p>
+        )}
+        {isAdmin && entry.id && entry.estadoIncidente && entry.estadoIncidente !== 'CERRADO' && onCerrarIncidente && (
+          <button type="button" onClick={() => onCerrarIncidente(entry.id)}
+            className="w-full py-2 rounded-xl text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200 active:scale-95">
+            Cerrar incidente
+          </button>
         )}
       </div>
 
@@ -1554,15 +1664,20 @@ function EntradaCard({ entry }: { entry: LibroEntry }) {
 
 // ─── Libro de Guardia ─────────────────────────────────────────────────────────
 
-function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, onBack, onLogout }: {
-  objetivo: ObjetivoInfo; turno: TurnoActivo | null; entries: LibroEntry[];
-  totalHoy: number; empNombre: string; isAdmin: boolean; onBack?: () => void; onLogout: () => void;
+function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, isAdmin, onBack, onLogout }: {
+  objetivo: ObjetivoInfo; turno: TurnoActivo | null;
+  empNombre: string; empleadoId: string; empresaSesion: string; isAdmin: boolean; onBack?: () => void; onLogout: () => void;
 }) {
   const [showNueva,  setShowNueva]  = useState(false);
   const [showAcceso, setShowAcceso] = useState(false);
+  const [entries, setEntries] = useState<LibroEntry[]>([]);
+  const [errorLibro, setErrorLibro] = useState('');
+  const [dia, setDia] = useState<Date | null>(null);
+  const [filtro, setFiltro] = useState<'todas' | 'novedad' | 'acceso' | 'ronda' | 'visita' | 'sos'>('todas');
+  const [guardandoRelevo, setGuardandoRelevo] = useState(false);
   const [consignas, setConsignas] = useState<ObjetivoConsigna[]>([]);
   const [lecturas, setLecturas] = useState<ConsignaLectura[]>([]);
-  const listEndRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
   const [horaActual, setHoraActual] = useState(() =>
     new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Cordoba' })
   );
@@ -1572,6 +1687,30 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
     ), 30000);
     return () => clearInterval(id);
   }, []);
+
+  const turnoInicio = fechaDe(turno?.startTime)?.getTime() ?? 0;
+  const empresaId = empresaDelObjetivo(objetivo.empresaId, empresaSesion);
+  useEffect(() => {
+    if (!empresaId) {
+      setEntries([]);
+      setErrorLibro('Este objetivo no tiene empresa. El libro no se abre.');
+      return;
+    }
+    const { from, to } = rangoLibro(turno, dia, new Date());
+    const q = query(
+      collection(db, 'libro_guardia'),
+      where('empresaId', '==', empresaId),
+      where('objectiveId', '==', objetivo.id),
+      where('createdAt', '>=', Timestamp.fromDate(from)),
+      where('createdAt', '<', Timestamp.fromDate(to)),
+      orderBy('createdAt', 'desc'),
+    );
+    const unsub = onSnapshotFresh(q, snap => {
+      setEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as LibroEntry)));
+      setErrorLibro('');
+    }, () => setErrorLibro('No se pudo cargar el libro de esta empresa.'));
+    return () => unsub();
+  }, [objetivo.id, turno?.id, turnoInicio, dia, empresaId]);
 
   useEffect(() => {
     const q = query(
@@ -1616,14 +1755,82 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
     const uid = auth.currentUser?.uid;
     if (!uid) return;
     const lecturaId = `${consigna.id}_${uid}`;
-    await setDoc(doc(db, 'objetivo_consigna_lecturas', lecturaId), {
-      consignaId: consigna.id,
-      objectiveId: objetivo.id,
-      objectiveName: objetivo.name,
-      userUid: uid,
-      userName: empNombre,
-      readAt: serverTimestamp(),
-    }, { merge: true });
+    try {
+      await setDoc(doc(db, 'objetivo_consigna_lecturas', lecturaId), {
+        consignaId: consigna.id,
+        objectiveId: objetivo.id,
+        objectiveName: objetivo.name,
+        userUid: uid,
+        userName: empNombre,
+        readAt: serverTimestamp(),
+      }, { merge: true });
+    } catch (e: any) {
+      alert('No se pudo marcar la consigna como leída. ' + (e?.message || ''));
+    }
+  };
+
+  const visibles = entries.filter(e => {
+    if (filtro === 'todas') return true;
+    if (filtro === 'acceso') return e.type === 'ingreso' || e.type === 'egreso';
+    if (filtro === 'sos') return e.type === 'sos' || e.gravedad === 'CRITICA';
+    return e.type === filtro;
+  });
+
+  const cerrarIncidente = async (id: string) => {
+    try {
+      await updateDoc(doc(db, 'libro_guardia', id), { estadoIncidente: 'CERRADO', updatedAt: serverTimestamp() });
+    } catch (e: any) {
+      alert('No se pudo cerrar el incidente. ' + (e?.message || ''));
+    }
+  };
+
+  const registrarRelevo = async () => {
+    if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar el relevo.'); return; }
+    setGuardandoRelevo(true);
+    try {
+      const adentro = quienesAdentro(entries);
+      const incidentes = entries.filter(e =>
+        abreIncidenteLibro(e.type, e.etiqueta || '', e.gravedad || '') && e.estadoIncidente !== 'CERRADO',
+      );
+      await addDoc(collection(db, 'libro_guardia'), {
+        objectiveId: objetivo.id,
+        empresaId,
+        clientId: turno?.clientId || objetivo.clientId || '',
+        objetivoNombre: objetivo.name || '',
+        clientName: objetivo.clientName || turno?.clientName || '',
+        shiftId: turno?.id || '',
+        employeeId: empleadoId || auth.currentUser?.uid || '',
+        empleadoUid: auth.currentUser?.uid || '',
+        empleadoNombre: empNombre,
+        type: 'novedad',
+        etiqueta: 'RELEVO',
+        gravedad: 'BAJA',
+        text: textoRelevo({
+          autor: empNombre,
+          adentro: adentro.map(e => e.personaNombre || e.text || e.identificador || 'sin nombre'),
+          incidentes: incidentes.map(e => `${e.etiqueta || e.type}: ${e.text || 'sin detalle'}`),
+          consignasPendientes: consignasPendientes.length,
+        }),
+        origen: 'LIBRO_GUARDIA',
+        createdAt: serverTimestamp(),
+      });
+    } catch (e: any) {
+      alert('No se pudo registrar el relevo. ' + (e?.message || ''));
+    } finally {
+      setGuardandoRelevo(false);
+    }
+  };
+
+  const ayer = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  };
+  const mismoDia = (a: Date | null, b: Date) => !!a && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const ymd = (d: Date) => {
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   };
 
   return (
@@ -1668,10 +1875,17 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
               <ShieldCheck size={11} strokeWidth={2} /> Vista supervisión
             </span>
           )}
-          {totalHoy > 0 && (
+          {entries.length > 0 && (
             <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-500 text-[11px] font-medium">
-              <Activity size={10} /> {totalHoy} entr. hoy
+              <Activity size={10} /> {entries.length} {dia ? 'en el día' : turno ? 'en el turno' : 'hoy'}
             </span>
+          )}
+          {dia === null && (
+            <button type="button" onClick={registrarRelevo} disabled={guardandoRelevo}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-600 text-[11px] font-black active:scale-95 disabled:opacity-50">
+              {guardandoRelevo ? <Loader2 size={11} className="animate-spin" /> : <ArrowRightCircle size={11} />}
+              Relevo
+            </button>
           )}
         </div>
         <div className="mt-2 flex items-center gap-2">
@@ -1683,7 +1897,38 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
       </div>
 
       {/* Feed */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 pb-28 flex flex-col gap-3">
+      <div ref={feedRef} className="flex-1 overflow-y-auto px-4 py-4 pb-28 flex flex-col gap-3">
+        <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+          {([
+            ['todas', 'Todo'],
+            ['novedad', 'Novedades'],
+            ['acceso', 'Accesos'],
+            ['ronda', 'Rondas'],
+            ['visita', 'Visitas'],
+            ['sos', 'SOS'],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setFiltro(id)}
+              className={`flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] font-black border ${filtro === id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-500 border-slate-200'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setDia(null)}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${dia === null ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200'}`}>
+            Este {turno ? 'turno' : 'día'}
+          </button>
+          <button type="button" onClick={() => setDia(ayer())}
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${mismoDia(dia, ayer()) ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200'}`}>
+            Ayer
+          </button>
+          <input type="date" value={dia ? ymd(dia) : ''}
+            onChange={e => { if (!e.target.value) { setDia(null); return; } const [y, m, d] = e.target.value.split('-').map(Number); setDia(new Date(y, m - 1, d)); }}
+            className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-600" />
+        </div>
+        {errorLibro && (
+          <p className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{errorLibro}</p>
+        )}
         {consignas.length > 0 && (
           <section className="rounded-2xl border border-violet-200 bg-violet-50 shadow-sm overflow-hidden">
             <div className="px-4 py-3 border-b border-violet-100 flex items-center justify-between gap-2">
@@ -1735,16 +1980,15 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
           </section>
         )}
 
-        {entries.length === 0 ? (
+        {visibles.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center mb-3">
               <Bell size={24} className="text-slate-300" strokeWidth={1.5} />
             </div>
-            <p className="text-slate-400 text-sm font-medium">Sin entradas hoy</p>
-            <p className="text-slate-300 text-xs mt-1">Registrá la primera novedad del turno</p>
+            <p className="text-slate-400 text-sm font-medium">{entries.length === 0 ? (dia ? 'Sin entradas en este día' : 'Sin entradas en el turno') : 'Nada con este filtro'}</p>
+            <p className="text-slate-300 text-xs mt-1">{entries.length === 0 ? 'Registrá la primera novedad del turno' : 'Probá otro tipo de registro'}</p>
           </div>
-        ) : entries.map(e => <EntradaCard key={e.id} entry={e} />)}
-        <div ref={listEndRef} />
+        ) : visibles.map(e => <EntradaCard key={e.id} entry={e} isAdmin={isAdmin} onCerrarIncidente={cerrarIncidente} />)}
       </div>
 
       {/* FABs */}
@@ -1765,13 +2009,13 @@ function LibroGuardia({ objetivo, turno, entries, totalHoy, empNombre, isAdmin, 
 
       {showNueva && (
         <NuevaEntradaPanel onClose={() => setShowNueva(false)}
-          onSave={() => { setShowNueva(false); setTimeout(() => listEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100); }}
-          empleadoNombre={empNombre} objectiveId={objetivo.id} turno={turno} objetivo={objetivo} />
+          onSave={() => { setShowNueva(false); setDia(null); setTimeout(() => feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), 100); }}
+          empleadoNombre={empNombre} empleadoId={empleadoId} empresaId={empresaId} objectiveId={objetivo.id} turno={turno} objetivo={objetivo} />
       )}
       {showAcceso && (
         <AccesoRapidoPanel onClose={() => setShowAcceso(false)}
           onSave={() => setShowAcceso(false)}
-          empleadoNombre={empNombre} objectiveId={objetivo.id} turno={turno} objetivo={objetivo} entries={entries} isAdmin={isAdmin} />
+          empleadoNombre={empNombre} empleadoId={empleadoId} empresaId={empresaId} objectiveId={objetivo.id} turno={turno} objetivo={objetivo} entries={entries} isAdmin={isAdmin} />
       )}
     </div>
   );
@@ -1792,13 +2036,13 @@ export default function ObjetivoPortal() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
   const [empNombre,   setEmpNombre]   = useState('');
+  const [empleadoId,  setEmpleadoId]  = useState('');
+  const [empresaSesion, setEmpresaSesion] = useState('');
   const [isAdmin,     setIsAdmin]     = useState(false);
   const [turno,       setTurno]       = useState<TurnoActivo | null>(null);
   const [objetivo,    setObjetivo]    = useState<ObjetivoInfo | null>(null);
   const [clientes,    setClientes]    = useState<ClienteConObjetivos[]>([]);
-  const [entries,     setEntries]     = useState<LibroEntry[]>([]);
   const [loadingInit, setLoadingInit] = useState(false);
-  const [totalHoy,    setTotalHoy]    = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, u => { setFireUser(u); setAuthLoading(false); });
@@ -1807,55 +2051,103 @@ export default function ObjetivoPortal() {
 
   useEffect(() => { if (!fireUser) return; init(fireUser.uid); }, [fireUser]);
 
-  useEffect(() => {
-    if (!objetivo) return;
-    const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-    const q = query(collection(db, 'libro_guardia'), where('objectiveId', '==', objetivo.id), where('createdAt', '>=', Timestamp.fromDate(hoy)), orderBy('createdAt', 'desc'));
-    const unsub = onSnapshotFresh(q, snap => { const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as LibroEntry)); setEntries(docs); setTotalHoy(docs.length); });
-    return () => unsub();
-  }, [objetivo?.id]);
-
   const init = async (uid: string) => {
     setLoadingInit(true);
     try {
-      let inSystemUsers = false; let adminName = '';
-      try { const s = await getDoc(doc(db, 'system_users', uid)); if (s.exists()) { inSystemUsers = true; const d = s.data(); adminName = [d.firstName, d.lastName].filter(Boolean).join(' ') || d.displayName || d.email || ''; } } catch { /* ignorar */ }
-      let inEmpleados = false; let empName = '';
+      let inSystemUsers = false; let adminName = ''; let empresaFiltro = ''; let verTodas = false;
+      try {
+        const s = await getDoc(doc(db, 'system_users', uid));
+        if (s.exists()) {
+          inSystemUsers = true;
+          const d = s.data();
+          adminName = [d.firstName, d.lastName].filter(Boolean).join(' ') || d.displayName || d.email || '';
+          empresaFiltro = String(d.empresaId || '');
+          const role = String(d.role || '').toUpperCase();
+          verTodas = d.allEmpresas === true || role === 'SUPERADMIN' || role === 'SUPER_ADMIN';
+        }
+      } catch { /* ignorar */ }
+      try {
+        const token = await auth.currentUser?.getIdTokenResult();
+        if (token?.claims?.allEmpresas === true) verTodas = true;
+        if (!empresaFiltro && typeof token?.claims?.empresaId === 'string') empresaFiltro = token.claims.empresaId;
+      } catch { /* el libro igual abre */ }
+      let inEmpleados = false; let empName = ''; let empDocId = '';
       const empSnap = await getDocs(query(collection(db, 'empleados'), where('uid', '==', uid)));
-      if (!empSnap.empty) { inEmpleados = true; const d = empSnap.docs[0].data(); empName = [d.firstName, d.lastName].filter(Boolean).join(' '); }
+      if (!empSnap.empty) {
+        inEmpleados = true;
+        empDocId = empSnap.docs[0].id;
+        const d = empSnap.docs[0].data();
+        empName = [d.firstName, d.lastName].filter(Boolean).join(' ');
+        if (!empresaFiltro) empresaFiltro = String(d.empresaId || '');
+      }
+      setEmpleadoId(empDocId);
+      setEmpresaSesion(verTodas ? '' : empresaFiltro);
+      if (inEmpleados && empresaFiltro) {
+        try {
+          const tokenNow = await auth.currentUser?.getIdTokenResult();
+          if (tokenNow?.claims?.empresaId !== empresaFiltro) {
+            const sync = httpsCallable(functions, 'syncEmpleadoEmpresaClaim');
+            await sync({});
+            await auth.currentUser?.getIdToken(true);
+          }
+        } catch (err) {
+          console.warn('No se pudo sellar la empresa en el token del guardia', err);
+        }
+      }
       const admin = inSystemUsers || !inEmpleados;
       setIsAdmin(admin);
-      if (admin) { setEmpNombre(adminName || auth.currentUser?.email || 'Admin'); await loadAllObjetivos(); }
-      else { setEmpNombre(empName || fireUser?.email || 'Guardia'); await loadTurnoActivo(uid); }
+      if (admin) {
+        setEmpNombre(adminName || auth.currentUser?.email || 'Admin');
+        if (!verTodas && !empresaFiltro) setClientes([]);
+        else await loadAllObjetivos(verTodas ? '' : empresaFiltro);
+      }
+      else { setEmpNombre(empName || fireUser?.email || 'Guardia'); await loadTurnoActivo(empDocId, uid); }
     } catch (e) { console.error('Error init:', e); } finally { setLoadingInit(false); }
   };
 
-  const loadAllObjetivos = async () => {
-    const snap = await getDocs(collection(db, 'clients'));
+  const loadAllObjetivos = async (empresaId: string) => {
+    const snap = empresaId
+      ? await getDocs(query(collection(db, 'clients'), where('empresaId', '==', empresaId)))
+      : await getDocs(collection(db, 'clients'));
     const lista: ClienteConObjetivos[] = [];
     for (const d of snap.docs) {
       const data = d.data();
-      const obs: ObjetivoInfo[] = (data.objetivos || []).map((o: any) => ({
+      if (data.status === 'INACTIVE') continue;
+      const activos = (data.objetivos || []).filter((o: any) => o?.id && (o.name || o.nombre) && o.status !== 'INACTIVE' && o.activo !== false);
+      const objetivos: ObjetivoInfo[] = activos.map((o: any) => ({
         id: o.id,
         name: o.name || o.nombre || '',
         address: o.address || o.direccion || '',
         clientName: data.name || data.nombre || '',
         clientId: d.id,
         empresaId: data.empresaId || undefined,
-      })).filter((o: ObjetivoInfo) => o.id && o.name);
-      if (obs.length > 0) lista.push({ id: d.id, name: data.name || data.nombre || d.id, objetivos: obs });
+      }));
+      if (objetivos.length > 0) lista.push({ id: d.id, name: data.name || data.nombre || d.id, objetivos });
     }
     lista.sort((a, b) => a.name.localeCompare(b.name)); setClientes(lista);
   };
 
-  const loadTurnoActivo = async (uid: string) => {
-    const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
-    const manana = new Date(hoy); manana.setDate(manana.getDate() + 1);
-    const snap = await getDocs(query(collection(db, 'turnos'), where('employeeId', '==', uid), where('startTime', '>=', Timestamp.fromDate(hoy)), where('startTime', '<', Timestamp.fromDate(manana))));
-    const turnos = snap.docs.map(d => ({ id: d.id, ...d.data() } as TurnoActivo)).filter(t => !t['isAbsent'] && !t['isFranco'] && !t['draft']);
-    if (turnos.length === 0) return;
-    const t = turnos[0]; setTurno(t);
-    if (t.objectiveId) await resolveObjetivo(t);
+  const loadTurnoActivo = async (empDocId: string, uid: string) => {
+    const ahora = new Date();
+    const desde = new Date(ahora);
+    desde.setDate(desde.getDate() - 1);
+    desde.setHours(0, 0, 0, 0);
+    const hasta = new Date(ahora);
+    hasta.setDate(hasta.getDate() + 1);
+    hasta.setHours(23, 59, 59, 999);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const localIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const keys = Array.from(new Set([empDocId, uid].filter(Boolean)));
+    const snaps = await Promise.all(keys.flatMap(id => [
+      getDocs(query(collection(db, 'turnos'), where('employeeId', '==', id), where('startTime', '>=', Timestamp.fromDate(desde)), where('startTime', '<=', Timestamp.fromDate(hasta)))).catch(() => null),
+      getDocs(query(collection(db, 'turnos'), where('employeeId', '==', id), where('startTime', '>=', localIso(desde)), where('startTime', '<=', localIso(hasta)))).catch(() => null),
+    ]));
+    const map = new Map<string, TurnoActivo & TurnoLibro>();
+    snaps.forEach(snap => snap?.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() } as TurnoActivo & TurnoLibro)));
+    const elegido = elegirTurnoActivo([...map.values()], ahora);
+    if (!elegido?.objectiveId) return;
+    setTurno(elegido as TurnoActivo);
+    await resolveObjetivo(elegido as TurnoActivo);
   };
 
   const resolveObjetivo = async (t: TurnoActivo) => {
@@ -1885,7 +2177,7 @@ export default function ObjetivoPortal() {
   const offlineBanner = !isOnline ? (
     <div role="alert" aria-live="assertive" className="sticky top-0 z-50 flex items-center gap-2 bg-amber-50 border-b-2 border-amber-400 px-4 py-2.5 text-amber-800 text-xs font-medium">
       <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636a9 9 0 010 12.728M15.536 8.464a5 5 0 010 7.072M12 12h.01M8.464 15.536a5 5 0 010-7.072M5.636 18.364a9 9 0 010-12.728" /></svg>
-      Sin conexión — los cambios se guardarán cuando se restaure la red
+      Sin conexión. Lo que ya cargó sigue visible; al volver la red se sincroniza.
     </div>
   ) : null;
 
@@ -1894,5 +2186,5 @@ export default function ObjetivoPortal() {
   if (!isAdmin && !turno) return <><Head><title>Libro de Guardia · COSP</title></Head>{offlineBanner}<SinTurno nombre={empNombre} onLogout={handleLogout} /></>;
   if (!objetivo) return null;
 
-  return <><Head><title>{objetivo.name} · Libro de Guardia</title></Head>{offlineBanner}<LibroGuardia objetivo={objetivo} turno={turno} entries={entries} totalHoy={totalHoy} empNombre={empNombre} isAdmin={isAdmin} onBack={isAdmin ? () => setObjetivo(null) : undefined} onLogout={handleLogout} /></>;
+  return <><Head><title>{objetivo.name} · Libro de Guardia</title></Head>{offlineBanner}<LibroGuardia objetivo={objetivo} turno={turno} empNombre={empNombre} empleadoId={empleadoId} empresaSesion={empresaSesion} isAdmin={isAdmin} onBack={isAdmin ? () => setObjetivo(null) : undefined} onLogout={handleLogout} /></>;
 }

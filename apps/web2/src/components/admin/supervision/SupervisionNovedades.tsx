@@ -4,7 +4,9 @@ import { toast } from 'sonner';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { storage } from '@/lib/firebase';
 import { supervisionFieldService, LibroGuardiaEntry } from '@/services/supervisionFieldService';
+import { rutaArchivoLibro } from '@/lib/libroGuardia/libroGuardia';
 import { fmtTs } from '@/lib/supervision/supervisionUtils';
+import { isLibroIncidenteAbierto } from '@/lib/supervision/supervisionCampoPulse';
 import type { SupervisorObjective } from '@/hooks/useSupervisorScope';
 import SupervisionClienteObjetivoPicker from '@/components/admin/supervision/SupervisionClienteObjetivoPicker';
 
@@ -15,7 +17,7 @@ const TIPOS = [
 ] as const;
 
 function NovedadCard({ entry }: { entry: LibroGuardiaEntry }) {
-  const isIncidente = entry.etiqueta === 'INCIDENTE' || entry.etiqueta === 'SINIESTRO' || entry.estadoIncidente;
+  const isIncidente = isLibroIncidenteAbierto(entry);
   return (
     <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-sm">
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -76,6 +78,7 @@ function NovedadCard({ entry }: { entry: LibroGuardiaEntry }) {
 }
 
 function NuevaNovedadSheet({
+  empresaId,
   objectives,
   userUid,
   userName,
@@ -83,6 +86,7 @@ function NuevaNovedadSheet({
   onSaved,
   defaultObjectiveId,
 }: {
+  empresaId: string;
   objectives: SupervisorObjective[];
   userUid: string;
   userName: string;
@@ -102,8 +106,8 @@ function NuevaNovedadSheet({
   const tipo = TIPOS[tipoIdx];
 
   const handleSave = async () => {
-    if (!objectiveId || !texto.trim()) {
-      toast.error('Completá objetivo y descripción');
+    if (!objectiveId || !texto.trim() || !empresaId) {
+      toast.error('Completá objetivo, empresa y descripción');
       return;
     }
     setSaving(true);
@@ -111,13 +115,14 @@ function NuevaNovedadSheet({
       let imageUrl: string | undefined;
       if (imageFile) {
         const ts = Date.now();
-        const r = ref(storage, `libro_guardia/${objectiveId}/${ts}_sup_img`);
+        const r = ref(storage, rutaArchivoLibro(empresaId, objectiveId, `${ts}_sup_img`));
         await uploadBytes(r, imageFile);
         imageUrl = await getDownloadURL(r);
       }
       const isIncidente = tipo.etiqueta === 'INCIDENTE';
       await supervisionFieldService.createLibroEntry({
         objectiveId,
+        empresaId,
         clientId: obj?.clientId,
         objetivoNombre: obj?.name,
         clientName: obj?.clientName,
@@ -216,12 +221,14 @@ function NuevaNovedadSheet({
 }
 
 export default function SupervisionNovedades({
+  empresaId,
   objectiveIds,
   objectives,
   userUid,
   userName,
   embedded = false,
 }: {
+  empresaId: string;
   objectiveIds: string[];
   objectives: SupervisorObjective[];
   userUid: string;
@@ -243,12 +250,12 @@ export default function SupervisionNovedades({
       return;
     }
     setLoading(true);
-    const unsub = supervisionFieldService.subscribeLibroByObjectives(objectiveIds, items => {
+    const unsub = supervisionFieldService.subscribeLibroByObjectives(empresaId, objectiveIds, items => {
       setEntries(items);
       setLoading(false);
     });
     return unsub;
-  }, [objectiveIds]);
+  }, [empresaId, objectiveIds]);
 
   const filtered = useMemo(() => {
     let list = entries;
@@ -312,6 +319,7 @@ export default function SupervisionNovedades({
 
       {showNew && (
         <NuevaNovedadSheet
+          empresaId={empresaId}
           objectives={objectives}
           userUid={userUid}
           userName={userName}

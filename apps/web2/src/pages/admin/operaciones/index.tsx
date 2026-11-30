@@ -798,6 +798,7 @@ const TYPE_META: Record<string, { label: string; bg: string; text: string; borde
     COBERTURA_RESUELTA:           { label: COBERTURA_RESUELTA_META.label, bg: COBERTURA_RESUELTA_META.bg, text: COBERTURA_RESUELTA_META.text, border: COBERTURA_RESUELTA_META.border },
     TURNO_COMPLETADO_AUTO:        { label: 'TURNO FIN',       bg: 'bg-slate-600',  text: 'text-white',     border: 'border-slate-500' },
     INGRESO_AUTOREGISTRO:         { label: 'INGRESO',         bg: 'bg-teal-600',   text: 'text-white',     border: 'border-teal-500' },
+    LIBRO_SOS:                    { label: 'SOS LIBRO',       bg: 'bg-red-600',    text: 'text-white',     border: 'border-red-500' },
     CRONOGRAMA_SIN_PUBLICAR:      { label: 'SIN CRONOGRAMA',  bg: 'bg-amber-500',  text: 'text-white',     border: 'border-amber-400' },
 };
 const DEFAULT_META = { label: 'NOVEDAD', bg: 'bg-slate-700', text: 'text-white', border: 'border-slate-500' };
@@ -4850,6 +4851,7 @@ export default function OperacionesPage() {
                               LLEGADA_TARDE:               { label: 'TARDE',   bg: 'bg-amber-400 text-white animate-pulse', border: 'border-l-amber-400' },
                               TURNO_COMPLETADO_AUTO:       { label: 'FIN',     bg: 'bg-slate-100 text-slate-600',           border: 'border-l-slate-300' },
                               INGRESO_AUTOREGISTRO:        { label: 'INGRESO', bg: 'bg-teal-100 text-teal-700',             border: 'border-l-teal-500' },
+                              LIBRO_SOS:                   { label: 'SOS',     bg: 'bg-red-600 text-white animate-pulse',   border: 'border-l-red-600' },
                               COBERTURA_RESUELTA:          { label: COBERTURA_RESUELTA_META.label, bg: COBERTURA_RESUELTA_META.listBg, border: COBERTURA_RESUELTA_META.listBorder },
                             };
                             const getMeta = (t: string) => NOV_TYPE_META[t] || { label: 'NOV', bg: 'bg-slate-100 text-slate-600', border: 'border-l-slate-300' };

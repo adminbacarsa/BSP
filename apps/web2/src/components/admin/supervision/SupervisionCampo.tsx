@@ -81,6 +81,7 @@ export default function SupervisionCampo({
       {section === 'NOVEDADES' && (
         <SupervisionNovedades
           embedded
+          empresaId={empresaId}
           objectiveIds={objectiveIds}
           objectives={objectives}
           userUid={userUid}
