@@ -49,7 +49,7 @@ async function marcasRecientes(
     if (String(data.objectiveId || '') !== objectiveId) continue;
     if (data.rondaId && String(data.rondaId) !== rondaId) continue;
     const createdAt = data.createdAt as { toMillis?: () => number } | undefined;
-    const ms = createdAt?.toMillis?.() ?? Number(data.createdAtMs) || 0;
+    const ms = createdAt?.toMillis?.() ?? (Number(data.createdAtMs) || 0);
     out.push({
       objectiveId,
       rondaId: data.rondaId ? String(data.rondaId) : rondaId,
