@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   distanciaMetros,
   etiquetaModoPunto,
+  formatearCoordenadas,
+  parseCoordenadasPegadas,
   parsePayloadQrPunto,
   payloadQrPunto,
   puntoEnRadio,
@@ -134,6 +136,20 @@ test('cumplimiento: pendiente sin marcas, en curso parcial, al día completo', (
 test('etiqueta de modo legible', () => {
   assert.equal(etiquetaModoPunto('qr_o_gps'), 'QR o GPS');
   assert.equal(etiquetaModoPunto('qr_y_gps'), 'QR y GPS');
+});
+
+test('pega lat,lng en un solo texto', () => {
+  assert.deepEqual(
+    parseCoordenadasPegadas('-31.447922999134033, -64.35130491768902'),
+    { lat: -31.447922999134033, lng: -64.35130491768902 },
+  );
+  assert.deepEqual(parseCoordenadasPegadas('-31.44,-64.35'), { lat: -31.44, lng: -64.35 });
+  assert.deepEqual(parseCoordenadasPegadas('(-31.44; -64.35)'), { lat: -31.44, lng: -64.35 });
+  assert.deepEqual(parseCoordenadasPegadas('-31.44 -64.35'), { lat: -31.44, lng: -64.35 });
+  assert.equal(parseCoordenadasPegadas('-31.44'), null);
+  assert.equal(parseCoordenadasPegadas('91, 0'), null);
+  assert.equal(formatearCoordenadas(-31.5, -64.3), '-31.5, -64.3');
+  assert.equal(formatearCoordenadas(null, -64.3), '');
 });
 
 test('validar marca: QR o GPS alcanza con uno', async () => {

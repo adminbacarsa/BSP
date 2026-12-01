@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, MapPin, QrCode, RefreshCw } from 'lucide-react';
+import { Camera, CheckCircle2, Loader2, MapPin, QrCode, RefreshCw } from 'lucide-react';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { db } from '@/lib/firebase';
 import {
   etiquetaModoPunto,
   nuevoIdPunto,
@@ -9,6 +11,7 @@ import {
 } from '@/lib/rondas/rondasLogic';
 import type { ObjetivoRonda, PuntoRonda, ValidacionMarcaRonda } from '@/lib/rondas/rondasTypes';
 import { rondasService, type ObjetivoRondaDoc } from '@/services/rondasService';
+import QrRondaScannerModal from '@/components/objetivo/QrRondaScannerModal';
 
 export type MarcaCircuitoPayload = {
   rondaId: string;
@@ -22,6 +25,29 @@ export type MarcaCircuitoPayload = {
   canal: 'LIBRO';
   text: string;
 };
+
+function resolverPuntoDesdeQr(
+  raw: string,
+  empresaId: string,
+  objectiveId: string,
+  rondas: ObjetivoRondaDoc[],
+): { ronda: ObjetivoRondaDoc; punto: PuntoRonda; payload: string } | { error: string } {
+  const parsed = parsePayloadQrPunto(raw);
+  if (!parsed) return { error: 'El texto no es un QR de ronda COSP' };
+  if (parsed.empresaId !== empresaId || parsed.objectiveId !== objectiveId) {
+    return { error: 'Ese QR es de otro objetivo' };
+  }
+  const matchRonda = rondas.find((r) =>
+    puntosActivos(r).some((p) => p.id === parsed.puntoId && p.qrToken === parsed.qrToken),
+  );
+  const matchPunto = matchRonda
+    ? puntosActivos(matchRonda).find((p) => p.id === parsed.puntoId)
+    : null;
+  if (!matchRonda?.id || !matchPunto) {
+    return { error: 'QR no coincide con ningún punto activo' };
+  }
+  return { ronda: matchRonda, punto: matchPunto, payload: raw.trim() };
+}
 
 export default function MarcarCircuitoRonda({
   empresaId,
@@ -41,6 +67,7 @@ export default function MarcarCircuitoRonda({
   const [qrText, setQrText] = useState('');
   const [msg, setMsg] = useState('');
   const [localBusy, setLocalBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const vueltaRef = useRef(nuevoIdPunto());
 
   useEffect(() => {
@@ -73,18 +100,40 @@ export default function MarcarCircuitoRonda({
       );
     });
 
-  const marcar = async (opts: { usarQr: boolean; usarGps: boolean }) => {
-    if (!ronda?.id || !punto) {
+  const aplicarQr = (raw: string): boolean => {
+    const res = resolverPuntoDesdeQr(raw, empresaId, objectiveId, rondas);
+    if ('error' in res) {
+      setMsg(res.error);
+      return false;
+    }
+    setRondaId(res.ronda.id!);
+    setPuntoId(res.punto.id);
+    setQrText(res.payload);
+    setMsg(`Punto «${res.punto.nombre}» reconocido`);
+    return true;
+  };
+
+  const marcar = async (opts: {
+    usarQr: boolean;
+    usarGps: boolean;
+    puntoOverride?: PuntoRonda;
+    rondaOverride?: ObjetivoRondaDoc;
+    qrOverride?: string;
+  }) => {
+    const rondaActiva = opts.rondaOverride || ronda;
+    const puntoActivo = opts.puntoOverride || punto;
+    if (!rondaActiva?.id || !puntoActivo) {
       setMsg('Elegí un punto del circuito');
       return;
     }
     setLocalBusy(true);
     setMsg('');
     try {
-      const coords = opts.usarGps || punto.modo !== 'qr' ? await ubicacionActual() : null;
-      const qrPayload = opts.usarQr ? qrText.trim() : qrText.trim() || null;
+      const coords = opts.usarGps || puntoActivo.modo !== 'qr' ? await ubicacionActual() : null;
+      const qrPayload = opts.qrOverride
+        ?? (opts.usarQr ? qrText.trim() : qrText.trim() || null);
       const res = validarMarcaPunto({
-        punto,
+        punto: puntoActivo,
         empresaId,
         objectiveId,
         qrPayload,
@@ -92,18 +141,42 @@ export default function MarcarCircuitoRonda({
       });
       if (!res.ok) {
         setMsg(res.mensaje || 'No se pudo validar el punto');
+        if (res.validacion === 'FUERA_RADIO') {
+          try {
+            await addDoc(collection(db, 'novedades'), {
+              type: 'RONDA_FUERA_RADIO',
+              status: 'PENDIENTE',
+              source: 'LIBRO_GUARDIA',
+              empresaId,
+              objectiveId,
+              objectiveName: rondaActiva.objectiveName || '',
+              clientId: rondaActiva.clientId || '',
+              clientName: rondaActiva.clientName || '',
+              title: `Ronda fuera de radio · ${puntoActivo.nombre}`,
+              description: res.mensaje || 'Intento de marca fuera del radio del punto',
+              rondaId: rondaActiva.id,
+              puntoRondaId: puntoActivo.id,
+              puntoRondaNombre: puntoActivo.nombre,
+              ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+              ...(res.distanciaM != null ? { distanciaM: res.distanciaM } : {}),
+              createdAt: serverTimestamp(),
+            });
+          } catch {
+            /* la marca falló igual; el aviso a Ops es best-effort */
+          }
+        }
         return;
       }
       await onMarcar({
-        rondaId: ronda.id,
-        rondaNombre: ronda.nombre,
-        punto,
+        rondaId: rondaActiva.id,
+        rondaNombre: rondaActiva.nombre,
+        punto: puntoActivo,
         rondaVueltaId: vueltaRef.current,
         validacion: res.validacion,
         distanciaM: res.distanciaM,
         ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         canal: 'LIBRO',
-        text: `Ronda · ${punto.nombre} (${etiquetaModoPunto(punto.modo)}) · ${res.validacion}`,
+        text: `Ronda · ${puntoActivo.nombre} (${etiquetaModoPunto(puntoActivo.modo)}) · ${res.validacion}`,
       });
     } finally {
       setLocalBusy(false);
@@ -115,35 +188,33 @@ export default function MarcarCircuitoRonda({
     if (!raw) {
       try {
         raw = (await navigator.clipboard.readText()).trim();
-        setQrText(raw);
       } catch {
         setMsg('Pegá el código del QR o permití leer el portapapeles');
         return;
       }
     }
-    const parsed = parsePayloadQrPunto(raw);
-    if (!parsed) {
-      setMsg('El texto no es un QR de ronda COSP');
+    aplicarQr(raw);
+  };
+
+  const onScanResult = async (raw: string) => {
+    setScanOpen(false);
+    const res = resolverPuntoDesdeQr(raw, empresaId, objectiveId, rondas);
+    if ('error' in res) {
+      setMsg(res.error);
       return;
     }
-    if (parsed.empresaId !== empresaId || parsed.objectiveId !== objectiveId) {
-      setMsg('Ese QR es de otro objetivo');
-      return;
-    }
-    const matchRonda = rondas.find((r) =>
-      puntosActivos(r).some((p) => p.id === parsed.puntoId && p.qrToken === parsed.qrToken),
-    );
-    const matchPunto = matchRonda
-      ? puntosActivos(matchRonda).find((p) => p.id === parsed.puntoId)
-      : null;
-    if (!matchRonda?.id || !matchPunto) {
-      setMsg('QR no coincide con ningún punto activo');
-      return;
-    }
-    setRondaId(matchRonda.id);
-    setPuntoId(matchPunto.id);
-    setQrText(raw);
-    setMsg(`Punto «${matchPunto.nombre}» reconocido`);
+    setRondaId(res.ronda.id!);
+    setPuntoId(res.punto.id);
+    setQrText(res.payload);
+    setMsg(`QR leído · ${res.punto.nombre}`);
+    // Tras escanear, intenta marcar (GPS si el modo lo pide).
+    await marcar({
+      usarQr: true,
+      usarGps: res.punto.modo !== 'qr',
+      puntoOverride: res.punto,
+      rondaOverride: res.ronda,
+      qrOverride: res.payload,
+    });
   };
 
   if (loading) {
@@ -232,6 +303,14 @@ export default function MarcarCircuitoRonda({
           >
             <QrCode size={14} /> Pegar
           </button>
+          <button
+            type="button"
+            onClick={() => setScanOpen(true)}
+            disabled={disabled}
+            className="px-3 py-2 rounded-xl bg-violet-600 text-white text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50"
+          >
+            <Camera size={14} /> Scan
+          </button>
         </div>
       </div>
 
@@ -260,6 +339,10 @@ export default function MarcarCircuitoRonda({
           <MapPin size={14} /> Solo GPS
         </button>
       </div>
+
+      {scanOpen && (
+        <QrRondaScannerModal onClose={() => setScanOpen(false)} onResult={onScanResult} />
+      )}
     </div>
   );
 }

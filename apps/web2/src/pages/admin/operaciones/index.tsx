@@ -799,6 +799,8 @@ const TYPE_META: Record<string, { label: string; bg: string; text: string; borde
     TURNO_COMPLETADO_AUTO:        { label: 'TURNO FIN',       bg: 'bg-slate-600',  text: 'text-white',     border: 'border-slate-500' },
     INGRESO_AUTOREGISTRO:         { label: 'INGRESO',         bg: 'bg-teal-600',   text: 'text-white',     border: 'border-teal-500' },
     LIBRO_SOS:                    { label: 'SOS LIBRO',       bg: 'bg-red-600',    text: 'text-white',     border: 'border-red-500' },
+    RONDA_FUERA_RADIO:            { label: 'RONDA GPS',       bg: 'bg-violet-600', text: 'text-white',     border: 'border-violet-500' },
+    RONDA_VENCIDA:                { label: 'RONDA VENCIDA',   bg: 'bg-violet-700', text: 'text-white',     border: 'border-violet-600' },
     CRONOGRAMA_SIN_PUBLICAR:      { label: 'SIN CRONOGRAMA',  bg: 'bg-amber-500',  text: 'text-white',     border: 'border-amber-400' },
 };
 const DEFAULT_META = { label: 'NOVEDAD', bg: 'bg-slate-700', text: 'text-white', border: 'border-slate-500' };
@@ -4852,6 +4854,8 @@ export default function OperacionesPage() {
                               TURNO_COMPLETADO_AUTO:       { label: 'FIN',     bg: 'bg-slate-100 text-slate-600',           border: 'border-l-slate-300' },
                               INGRESO_AUTOREGISTRO:        { label: 'INGRESO', bg: 'bg-teal-100 text-teal-700',             border: 'border-l-teal-500' },
                               LIBRO_SOS:                   { label: 'SOS',     bg: 'bg-red-600 text-white animate-pulse',   border: 'border-l-red-600' },
+                              RONDA_FUERA_RADIO:           { label: 'RONDA',   bg: 'bg-violet-600 text-white',               border: 'border-l-violet-600' },
+                              RONDA_VENCIDA:               { label: 'VENCIDA', bg: 'bg-violet-700 text-white animate-pulse', border: 'border-l-violet-700' },
                               COBERTURA_RESUELTA:          { label: COBERTURA_RESUELTA_META.label, bg: COBERTURA_RESUELTA_META.listBg, border: COBERTURA_RESUELTA_META.listBorder },
                             };
                             const getMeta = (t: string) => NOV_TYPE_META[t] || { label: 'NOV', bg: 'bg-slate-100 text-slate-600', border: 'border-l-slate-300' };

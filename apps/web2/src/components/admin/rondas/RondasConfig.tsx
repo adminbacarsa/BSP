@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Copy, MapPin, Navigation, Plus, RefreshCw, Trash2, X,
+  Copy, MapPin, Navigation, Plus, QrCode, RefreshCw, Trash2, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import SupervisionClienteObjetivoPicker from '@/components/admin/supervision/SupervisionClienteObjetivoPicker';
 import type { SupervisorObjective } from '@/hooks/useSupervisorScope';
+import RondaQrSticker from '@/components/admin/rondas/RondaQrSticker';
 import {
   crearPuntoRondaDraft,
   etiquetaModoPunto,
+  formatearCoordenadas,
   nuevoQrToken,
+  parseCoordenadasPegadas,
   payloadQrPunto,
   puntosActivos,
   RADIO_PUNTO_DEFAULT_M,
@@ -44,6 +47,9 @@ export default function RondasConfig({
   const [puntos, setPuntos] = useState<PuntoRonda[]>([emptyDraft(1)]);
   const [saving, setSaving] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const [stickerPunto, setStickerPunto] = useState<PuntoRonda | null>(null);
+  /** Texto libre de coords mientras se pega/edita (evita pelear con lat/lng ya parseados). */
+  const [coordsDraft, setCoordsDraft] = useState<Record<string, string>>({});
 
   const pickerObjectives: SupervisorObjective[] = useMemo(
     () =>
@@ -63,6 +69,7 @@ export default function RondasConfig({
     setNombre('Ronda perímetro');
     setFrecuenciaMinutos('120');
     setPuntos([emptyDraft(1)]);
+    setCoordsDraft({});
   };
 
   const loadRonda = (r: ObjetivoRonda) => {
@@ -72,11 +79,31 @@ export default function RondasConfig({
     setObjectiveId(r.objectiveId);
     setNombre(r.nombre);
     setFrecuenciaMinutos(r.frecuenciaMinutos != null ? String(r.frecuenciaMinutos) : '');
-    setPuntos(
+    const next =
       (r.puntos || []).length
         ? r.puntos.map((p, i) => crearPuntoRondaDraft(p, p.orden || i + 1))
-        : [emptyDraft(1)],
-    );
+        : [emptyDraft(1)];
+    setPuntos(next);
+    const drafts: Record<string, string> = {};
+    for (const p of next) {
+      drafts[p.id] = formatearCoordenadas(p.lat, p.lng);
+    }
+    setCoordsDraft(drafts);
+  };
+
+  const aplicarCoordsPunto = (puntoId: string, raw: string, { toastOk = false } = {}) => {
+    const text = raw.trim();
+    setCoordsDraft((prev) => ({ ...prev, [puntoId]: raw }));
+    if (!text) {
+      updatePunto(puntoId, { lat: null, lng: null });
+      return true;
+    }
+    const par = parseCoordenadasPegadas(text);
+    if (!par) return false;
+    updatePunto(puntoId, { lat: par.lat, lng: par.lng });
+    setCoordsDraft((prev) => ({ ...prev, [puntoId]: formatearCoordenadas(par.lat, par.lng) }));
+    if (toastOk) toast.success('Coordenadas aplicadas');
+    return true;
   };
 
   const updatePunto = (id: string, patch: Partial<PuntoRonda>) => {
@@ -84,13 +111,20 @@ export default function RondasConfig({
   };
 
   const addPunto = () => {
-    setPuntos((prev) => [...prev, emptyDraft(prev.length + 1)]);
+    const p = emptyDraft(puntos.length + 1);
+    setPuntos((prev) => [...prev, p]);
+    setCoordsDraft((prev) => ({ ...prev, [p.id]: '' }));
   };
 
   const removePunto = (id: string) => {
     setPuntos((prev) => {
       if (prev.length <= 1) return prev;
       return prev.filter((p) => p.id !== id).map((p, i) => ({ ...p, orden: i + 1 }));
+    });
+    setCoordsDraft((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
     });
   };
 
@@ -103,11 +137,14 @@ export default function RondasConfig({
       toast.error('Este objetivo no tiene coordenadas en CRM');
       return;
     }
+    const lat = Number(objetivoSel.lat);
+    const lng = Number(objetivoSel.lng);
     updatePunto(puntoId, {
-      lat: Number(objetivoSel.lat),
-      lng: Number(objetivoSel.lng),
+      lat,
+      lng,
       radioM: RADIO_PUNTO_DEFAULT_M,
     });
+    setCoordsDraft((prev) => ({ ...prev, [puntoId]: formatearCoordenadas(lat, lng) }));
     toast.success('GPS del objetivo aplicado al punto');
   };
 
@@ -326,11 +363,23 @@ export default function RondasConfig({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={!canEdit}
                       onClick={() => copiarQr(p)}
-                      className="flex-1 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase flex items-center justify-center gap-1 disabled:opacity-50"
+                      className="flex-1 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
                     >
-                      <Copy size={12} /> Copiar QR
+                      <Copy size={12} /> Copiar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!objectiveId) {
+                          toast.error('Elegí el objetivo');
+                          return;
+                        }
+                        setStickerPunto(p);
+                      }}
+                      className="flex-1 py-2 rounded-xl border border-violet-200 bg-violet-50 text-violet-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                    >
+                      <QrCode size={12} /> Sticker
                     </button>
                     {canEdit && (
                       <button
@@ -346,54 +395,74 @@ export default function RondasConfig({
                 </div>
 
                 {p.modo !== 'qr' && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="space-y-2">
                     <input
-                      type="number"
-                      step="any"
+                      type="text"
+                      inputMode="decimal"
                       disabled={!canEdit}
-                      value={p.lat ?? ''}
-                      onChange={(e) =>
-                        updatePunto(p.id, {
-                          lat: e.target.value === '' ? null : Number(e.target.value),
-                        })
+                      value={
+                        coordsDraft[p.id] !== undefined
+                          ? coordsDraft[p.id]
+                          : formatearCoordenadas(p.lat, p.lng)
                       }
-                      placeholder="Lat"
-                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCoordsDraft((prev) => ({ ...prev, [p.id]: raw }));
+                        const par = parseCoordenadasPegadas(raw);
+                        if (par) {
+                          updatePunto(p.id, { lat: par.lat, lng: par.lng });
+                        } else if (!raw.trim()) {
+                          updatePunto(p.id, { lat: null, lng: null });
+                        }
+                      }}
+                      onPaste={(e) => {
+                        const raw = e.clipboardData.getData('text');
+                        if (!parseCoordenadasPegadas(raw)) return;
+                        e.preventDefault();
+                        aplicarCoordsPunto(p.id, raw, { toastOk: true });
+                      }}
+                      onBlur={() => {
+                        const raw = coordsDraft[p.id];
+                        if (raw == null) return;
+                        if (!raw.trim()) {
+                          updatePunto(p.id, { lat: null, lng: null });
+                          setCoordsDraft((prev) => ({ ...prev, [p.id]: '' }));
+                          return;
+                        }
+                        if (!parseCoordenadasPegadas(raw)) {
+                          toast.error('Usá el formato lat, lng (ej. -31.44, -64.35)');
+                          setCoordsDraft((prev) => ({
+                            ...prev,
+                            [p.id]: formatearCoordenadas(p.lat, p.lng),
+                          }));
+                        }
+                      }}
+                      placeholder="Pegá lat, lng  (−31.44, −64.35)"
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
                     />
-                    <input
-                      type="number"
-                      step="any"
-                      disabled={!canEdit}
-                      value={p.lng ?? ''}
-                      onChange={(e) =>
-                        updatePunto(p.id, {
-                          lng: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
-                      placeholder="Lng"
-                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
-                    />
-                    <input
-                      type="number"
-                      disabled={!canEdit}
-                      value={p.radioM}
-                      onChange={(e) =>
-                        updatePunto(p.id, {
-                          radioM: Number(e.target.value) > 0 ? Number(e.target.value) : RADIO_PUNTO_DEFAULT_M,
-                        })
-                      }
-                      placeholder="Radio m"
-                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
-                    />
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => usarGpsObjetivo(p.id)}
-                        className="py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
-                      >
-                        <MapPin size={12} /> GPS obj.
-                      </button>
-                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        disabled={!canEdit}
+                        value={p.radioM}
+                        onChange={(e) =>
+                          updatePunto(p.id, {
+                            radioM: Number(e.target.value) > 0 ? Number(e.target.value) : RADIO_PUNTO_DEFAULT_M,
+                          })
+                        }
+                        placeholder="Radio m"
+                        className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                      />
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => usarGpsObjetivo(p.id)}
+                          className="py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                        >
+                          <MapPin size={12} /> GPS obj.
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -467,6 +536,19 @@ export default function RondasConfig({
           ))
         )}
       </div>
+
+      {stickerPunto && objectiveId && (
+        <RondaQrSticker
+          empresaId={empresaId}
+          objectiveId={objectiveId}
+          objectiveName={objetivoSel?.name || 'Objetivo'}
+          rondaNombre={nombre.trim() || 'Ronda'}
+          puntoId={stickerPunto.id}
+          puntoNombre={stickerPunto.nombre}
+          qrToken={stickerPunto.qrToken}
+          onClose={() => setStickerPunto(null)}
+        />
+      )}
     </div>
   );
 }

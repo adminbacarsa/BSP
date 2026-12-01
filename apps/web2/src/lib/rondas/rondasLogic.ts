@@ -79,6 +79,42 @@ export function parsePayloadQrPunto(raw: string): {
   return { empresaId, objectiveId, puntoId, qrToken };
 }
 
+/**
+ * Acepta pegados tipo Maps / GPS:
+ * `-31.44, -64.35` · `-31.44,-64.35` · `(-31.44; -64.35)` · `-31.44 -64.35`
+ */
+export function parseCoordenadasPegadas(
+  raw: string,
+): { lat: number; lng: number } | null {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const cleaned = text
+    .replace(/[()\[\]]/g, ' ')
+    .replace(/;/g, ',')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // "lat, lng" o "lat lng"
+  const m = cleaned.match(
+    /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/,
+  );
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export function formatearCoordenadas(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): string {
+  if (lat == null || lng == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+    return '';
+  }
+  return `${Number(lat)}, ${Number(lng)}`;
+}
+
 export function distanciaMetros(
   lat1: number,
   lng1: number,
