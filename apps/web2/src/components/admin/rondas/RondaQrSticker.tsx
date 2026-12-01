@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Printer, X } from 'lucide-react';
-import QRCode from 'qrcode';
-import { payloadQrPunto } from '@/lib/rondas/rondasLogic';
+import { Copy, Printer, X } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  copiarImagenQrRonda,
+  generarStickerQrRondaPng,
+  type StickerQrRondaInput,
+} from '@/lib/rondas/rondaQrImagen';
 
 export default function RondaQrSticker({
   empresaId,
@@ -24,45 +28,74 @@ export default function RondaQrSticker({
 }) {
   const [dataUrl, setDataUrl] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const input: StickerQrRondaInput = {
+    empresaId,
+    objectiveId,
+    objectiveName,
+    rondaNombre,
+    puntoId,
+    puntoNombre,
+    qrToken,
+  };
 
   useEffect(() => {
     let cancelled = false;
-    try {
-      const raw = payloadQrPunto({ empresaId, objectiveId, puntoId, qrToken });
-      QRCode.toDataURL(raw, { width: 320, margin: 2, errorCorrectionLevel: 'M' })
-        .then((url) => {
-          if (!cancelled) setDataUrl(url);
-        })
-        .catch((e) => {
-          if (!cancelled) setError(e?.message || 'No se pudo generar el QR');
-        });
-    } catch (e: any) {
-      setError(e?.message || 'Datos incompletos para el QR');
-    }
+    setDataUrl('');
+    setError('');
+    generarStickerQrRondaPng(input)
+      .then(async (blob) => {
+        const url = URL.createObjectURL(blob);
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setDataUrl(url);
+      })
+      .catch((e: any) => {
+        if (!cancelled) setError(e?.message || 'No se pudo generar el QR');
+      });
     return () => {
       cancelled = true;
     };
-  }, [empresaId, objectiveId, puntoId, qrToken]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [empresaId, objectiveId, objectiveName, rondaNombre, puntoId, puntoNombre, qrToken]);
+
+  useEffect(() => {
+    return () => {
+      if (dataUrl.startsWith('blob:')) URL.revokeObjectURL(dataUrl);
+    };
+  }, [dataUrl]);
 
   const imprimir = () => {
     if (!dataUrl) return;
-    const w = window.open('', '_blank', 'noopener,noreferrer,width=480,height=640');
+    const w = window.open('', '_blank', 'noopener,noreferrer,width=520,height=700');
     if (!w) return;
-    w.document.write(`<!DOCTYPE html><html><head><title>QR ${puntoNombre}</title>
+    const titulo = puntoNombre.replace(/</g, '');
+    const sub = `${objectiveName} · ${rondaNombre}`.replace(/</g, '');
+    w.document.write(`<!DOCTYPE html><html><head><title>QR ${titulo}</title>
       <style>
-        body{font-family:system-ui,sans-serif;text-align:center;padding:24px;color:#0f172a}
-        h1{font-size:18px;margin:0 0 4px}
-        p{font-size:12px;color:#64748b;margin:0 0 16px}
-        img{width:280px;height:280px}
-        .meta{margin-top:12px;font-size:11px;color:#94a3b8}
+        body{font-family:system-ui,sans-serif;text-align:center;padding:16px;color:#0f172a;margin:0}
+        img{width:min(90vw,360px);height:auto}
       </style></head><body>
-      <h1>${puntoNombre.replace(/</g, '')}</h1>
-      <p>${objectiveName.replace(/</g, '')} · ${rondaNombre.replace(/</g, '')}</p>
-      <img src="${dataUrl}" alt="QR ronda" />
-      <p class="meta">COSP Ronda · no compartir fuera del puesto</p>
+      <img src="${dataUrl}" alt="QR ${titulo}" />
+      <p style="font-size:12px;color:#64748b">${sub}</p>
       <script>window.onload=function(){window.print()}</script>
       </body></html>`);
     w.document.close();
+  };
+
+  const copiar = async () => {
+    setBusy(true);
+    try {
+      const modo = await copiarImagenQrRonda(input);
+      toast.success(modo === 'clipboard' ? 'Imagen QR copiada' : 'PNG descargado');
+    } catch (e: any) {
+      toast.error(e?.message || 'No se pudo copiar la imagen');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -90,19 +123,33 @@ export default function RondaQrSticker({
         {error ? (
           <p className="text-sm text-rose-600 font-bold">{error}</p>
         ) : dataUrl ? (
-          <img src={dataUrl} alt={`QR ${puntoNombre}`} className="mx-auto w-56 h-56 rounded-2xl border border-slate-100" />
+          <img
+            src={dataUrl}
+            alt={`QR ${puntoNombre}`}
+            className="mx-auto w-full max-w-[280px] rounded-2xl border border-slate-100 shadow-sm"
+          />
         ) : (
           <p className="text-center text-xs text-slate-400 font-bold py-16">Generando QR…</p>
         )}
 
-        <button
-          type="button"
-          disabled={!dataUrl}
-          onClick={imprimir}
-          className="w-full py-3 rounded-2xl bg-indigo-600 text-white text-xs font-black uppercase flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg"
-        >
-          <Printer size={14} /> Imprimir sticker
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={!dataUrl || busy}
+            onClick={copiar}
+            className="py-3 rounded-2xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-black uppercase flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <Copy size={14} /> Copiar imagen
+          </button>
+          <button
+            type="button"
+            disabled={!dataUrl}
+            onClick={imprimir}
+            className="py-3 rounded-2xl bg-indigo-600 text-white text-xs font-black uppercase flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg"
+          >
+            <Printer size={14} /> Imprimir
+          </button>
+        </div>
       </div>
     </div>
   );

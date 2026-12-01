@@ -12,10 +12,10 @@ import {
   formatearCoordenadas,
   nuevoQrToken,
   parseCoordenadasPegadas,
-  payloadQrPunto,
   puntosActivos,
   RADIO_PUNTO_DEFAULT_M,
 } from '@/lib/rondas/rondasLogic';
+import { copiarImagenQrRonda } from '@/lib/rondas/rondaQrImagen';
 import type { ModoPuntoRonda, ObjetivoRonda, PuntoRonda } from '@/lib/rondas/rondasTypes';
 import { rondasService, type ObjetivoLiteRonda } from '@/services/rondasService';
 
@@ -148,22 +148,28 @@ export default function RondasConfig({
     toast.success('GPS del objetivo aplicado al punto');
   };
 
-  const copiarQr = async (punto: PuntoRonda) => {
+  const copiarQrImagen = async (punto: PuntoRonda) => {
     if (!empresaId || !objectiveId) {
       toast.error('Elegí el objetivo');
       return;
     }
     try {
-      const raw = payloadQrPunto({
+      const modo = await copiarImagenQrRonda({
         empresaId,
         objectiveId,
+        objectiveName: objetivoSel?.name || 'Objetivo',
+        rondaNombre: nombre.trim() || 'Ronda',
         puntoId: punto.id,
+        puntoNombre: punto.nombre,
         qrToken: punto.qrToken,
       });
-      await navigator.clipboard.writeText(raw);
-      toast.success(`QR de «${punto.nombre}» copiado`);
+      toast.success(
+        modo === 'clipboard'
+          ? `Imagen QR de «${punto.nombre}» copiada`
+          : `Se descargó el PNG de «${punto.nombre}»`,
+      );
     } catch (e: any) {
-      toast.error(e?.message || 'No se pudo copiar');
+      toast.error(e?.message || 'No se pudo generar la imagen del QR');
     }
   };
 
@@ -363,10 +369,10 @@ export default function RondasConfig({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => copiarQr(p)}
+                      onClick={() => copiarQrImagen(p)}
                       className="flex-1 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
                     >
-                      <Copy size={12} /> Copiar
+                      <Copy size={12} /> Copiar imagen
                     </button>
                     <button
                       type="button"
