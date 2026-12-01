@@ -2,14 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   distanciaMetros,
+  etiquetaBandasRonda,
+  etiquetaDiasRonda,
   etiquetaModoPunto,
   formatearCoordenadas,
+  minutosCaminandoEntre,
   parseCoordenadasPegadas,
+  parseHoraHhMm,
   parsePayloadQrPunto,
   payloadQrPunto,
   puntoEnRadio,
   puntosActivos,
+  evaluarDemoraRonda,
   resumenCumplimientoRonda,
+  resumenTiemposRonda,
+  sugerirTiemposDesdeGps,
+  umbralAlertaTramoMin,
 } from './rondasLogic';
 import type { ObjetivoRonda } from './rondasTypes';
 
@@ -179,4 +187,146 @@ test('validar marca: QR o GPS alcanza con uno', async () => {
   });
   assert.equal(soloGps.ok, true);
   assert.equal(soloGps.validacion, 'SOLO_GPS');
+});
+
+test('parseHoraHhMm y etiquetas de agenda', () => {
+  assert.deepEqual(parseHoraHhMm('08:30'), { h: 8, m: 30 });
+  assert.equal(parseHoraHhMm('25:00'), null);
+  assert.equal(etiquetaDiasRonda([]), 'Todos los días');
+  assert.equal(etiquetaDiasRonda([1, 5]), 'Lun·Vie');
+  assert.equal(etiquetaBandasRonda(['M', 'N']), 'M · N');
+  assert.equal(etiquetaBandasRonda([]), 'Todas las bandas');
+});
+
+test('resumenTiemposRonda suma permanencias y tramos manuales', () => {
+  const ronda: ObjetivoRonda = {
+    ...rondaBase(),
+    margenAlertaMinutos: 5,
+    puntos: [
+      {
+        id: 'p1',
+        nombre: 'A',
+        orden: 1,
+        activo: true,
+        modo: 'gps',
+        lat: -34.6,
+        lng: -58.4,
+        radioM: 80,
+        qrToken: 'A',
+        minutosEnPunto: 2,
+        minutosHastaSiguiente: 10,
+      },
+      {
+        id: 'p2',
+        nombre: 'B',
+        orden: 2,
+        activo: true,
+        modo: 'gps',
+        lat: -34.601,
+        lng: -58.401,
+        radioM: 80,
+        qrToken: 'B',
+        minutosEnPunto: 1,
+        minutosHastaSiguiente: 8,
+      },
+    ],
+  };
+  const t = resumenTiemposRonda(ronda);
+  assert.equal(t.minutosEnPuntos, 3);
+  assert.equal(t.minutosDesplazamiento, 18);
+  assert.equal(t.duracionEstimadaMinutos, 21);
+  assert.equal(t.umbralAlertaVueltaMinutos, 26);
+  assert.equal(t.tramos.length, 2);
+  assert.equal(umbralAlertaTramoMin(ronda, 'p1'), 15);
+});
+
+test('evaluarDemoraRonda alerta tramo fuera de umbral', () => {
+  const now = Date.UTC(2026, 11, 1, 15, 0, 0);
+  const ronda: ObjetivoRonda = {
+    ...rondaBase(),
+    margenAlertaMinutos: 2,
+    puntos: [
+      {
+        id: 'p1',
+        nombre: 'A',
+        orden: 1,
+        activo: true,
+        modo: 'gps',
+        lat: -34.6,
+        lng: -58.4,
+        radioM: 80,
+        qrToken: 'A',
+        minutosEnPunto: 1,
+        minutosHastaSiguiente: 5,
+      },
+      {
+        id: 'p2',
+        nombre: 'B',
+        orden: 2,
+        activo: true,
+        modo: 'gps',
+        lat: -34.601,
+        lng: -58.401,
+        radioM: 80,
+        qrToken: 'B',
+        minutosEnPunto: 1,
+        minutosHastaSiguiente: 5,
+      },
+    ],
+  };
+  const ok = evaluarDemoraRonda({
+    ronda,
+    marcas: [{ objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p1', createdAtMs: now - 3 * 60_000 }],
+    nowMs: now,
+  });
+  assert.equal(ok, null);
+
+  const demora = evaluarDemoraRonda({
+    ronda,
+    marcas: [{ objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p1', createdAtMs: now - 20 * 60_000 }],
+    nowMs: now,
+  });
+  assert.ok(demora);
+  assert.equal(demora!.tipo, 'TRAMO');
+  assert.equal(demora!.puntoHastaId, 'p2');
+});
+
+test('sugerirTiemposDesdeGps estima caminando y no pisa manual', () => {
+  const puntos = [
+    {
+      id: 'p1',
+      nombre: 'A',
+      orden: 1,
+      activo: true,
+      modo: 'gps' as const,
+      lat: -34.6,
+      lng: -58.4,
+      radioM: 80,
+      qrToken: 'A',
+      minutosHastaSiguiente: 99,
+      minutosEnPunto: 1,
+    },
+    {
+      id: 'p2',
+      nombre: 'B',
+      orden: 2,
+      activo: true,
+      modo: 'gps' as const,
+      lat: -34.601,
+      lng: -58.401,
+      radioM: 80,
+      qrToken: 'B',
+      minutosHastaSiguiente: null,
+      minutosEnPunto: 1,
+    },
+  ];
+  const out = sugerirTiemposDesdeGps(puntos, { keepManual: true });
+  assert.equal(out[0].minutosHastaSiguiente, 99);
+  assert.ok(out[1].minutosHastaSiguiente != null && out[1].minutosHastaSiguiente! >= 1);
+  const camina = minutosCaminandoEntre(
+    { lat: -34.6, lng: -58.4 },
+    { lat: -34.601, lng: -58.401 },
+  );
+  assert.ok(camina.metros > 0);
+  assert.ok(camina.minutos >= 1);
 });

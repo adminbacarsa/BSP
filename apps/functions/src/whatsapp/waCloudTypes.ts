@@ -12,6 +12,8 @@ export type WaCloudNormalizedMessage = {
   hasPhoto: boolean;
   hasLocation: boolean;
   photo: string | null;
+  /** Id de media Graph (imagen) para descargar en triggers. */
+  mediaId?: string | null;
   location: { lat: number; lng: number; accuracy?: number } | null;
   groupId: string | null;
   group: string | null;

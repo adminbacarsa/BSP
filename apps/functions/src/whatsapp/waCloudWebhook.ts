@@ -101,6 +101,7 @@ function metaToNormalized(
   let location: WaCloudNormalizedMessage['location'] = null;
   let text = '';
   let hasPhoto = false;
+  let mediaId: string | null = null;
   if (type === 'location' && msg.location) {
     const lat = Number(msg.location.latitude);
     const lng = Number(msg.location.longitude);
@@ -112,6 +113,7 @@ function metaToNormalized(
   if (type === 'image') {
     hasPhoto = true;
     text = String(msg.image?.caption || '').trim();
+    mediaId = String(msg.image?.id || '').trim() || null;
   }
   return {
     id,
@@ -124,6 +126,7 @@ function metaToNormalized(
     hasPhoto,
     hasLocation: !!location,
     photo: null,
+    mediaId,
     location,
     groupId: null,
     group: null,

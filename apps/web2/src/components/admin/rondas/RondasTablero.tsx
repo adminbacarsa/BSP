@@ -1,9 +1,14 @@
 import React, { useMemo } from 'react';
 import { MapPin, Navigation, RefreshCw } from 'lucide-react';
+import RondaCircuitoStepper from '@/components/admin/rondas/RondaCircuitoStepper';
 import {
+  etiquetaBandasRonda,
+  etiquetaDiasRonda,
   etiquetaEstadoCumplimiento,
+  evaluarDemoraRonda,
   puntosActivos,
   resumenCumplimientoRonda,
+  resumenTiemposRonda,
   tonoEstadoCumplimiento,
 } from '@/lib/rondas/rondasLogic';
 import type { MarcaRondaLite, ObjetivoRonda } from '@/lib/rondas/rondasTypes';
@@ -63,7 +68,6 @@ export default function RondasTablero({
       out.push({ objective, rondasObj, key: objective.id });
     }
 
-    // Rondas huérfanas (objetivo ya no en lista)
     for (const [objectiveId, rondasObj] of porObj) {
       if (objectives.some((o) => o.id === objectiveId)) continue;
       const objective: ObjetivoLiteRonda = {
@@ -93,8 +97,9 @@ export default function RondasTablero({
     for (const row of rows) {
       for (const r of row.rondasObj) {
         const res = resumenCumplimientoRonda({ ronda: r, marcas, nowMs });
-        if (res.estado === 'AL_DIA') alDia++;
-        else if (res.estado === 'ATRASADA' || res.estado === 'INCOMPLETA') atencion++;
+        const demora = evaluarDemoraRonda({ ronda: r, marcas, nowMs });
+        if (demora || res.estado === 'ATRASADA' || res.estado === 'INCOMPLETA') atencion++;
+        else if (res.estado === 'AL_DIA') alDia++;
         else if (res.estado === 'PENDIENTE' || res.estado === 'EN_CURSO' || res.estado === 'SIN_PUNTOS') {
           pendientes++;
         }
@@ -127,7 +132,7 @@ export default function RondasTablero({
           <p className="text-2xl font-black text-amber-700 mt-1">{contadores.pendientes}</p>
         </div>
         <div className="rounded-2xl border border-rose-200 bg-rose-50/80 shadow-sm p-3">
-          <p className="text-[10px] font-black uppercase text-rose-600">Atrasada / incompleta</p>
+          <p className="text-[10px] font-black uppercase text-rose-600">Atrasada / demora</p>
           <p className="text-2xl font-black text-rose-700 mt-1">{contadores.atencion}</p>
         </div>
       </div>
@@ -170,36 +175,48 @@ export default function RondasTablero({
               <div className="divide-y divide-slate-50">
                 {rondasObj.map((ronda) => {
                   const res = resumenCumplimientoRonda({ ronda, marcas, nowMs });
-                  const tono = tonoEstadoCumplimiento(res.estado);
+                  const tiempos = resumenTiemposRonda(ronda);
+                  const demora = evaluarDemoraRonda({ ronda, marcas, nowMs });
+                  const tono = demora ? 'rose' : tonoEstadoCumplimiento(res.estado);
                   const activos = puntosActivos(ronda);
+                  const marcasObj = marcas.filter((m) => m.objectiveId === ronda.objectiveId);
                   return (
-                    <div key={ronda.id || ronda.nombre} className="px-4 py-3 flex flex-wrap items-center gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-slate-800">{ronda.nombre}</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          {res.puntosHechos}/{res.puntosActivos} puntos
-                          {ronda.frecuenciaMinutos
-                            ? ` · cada ${ronda.frecuenciaMinutos} min`
-                            : ' · 1 vuelta / turno'}
-                          {' · '}última {fmtHora(res.ultimaMarcaMs)}
-                        </p>
-                        {res.faltan.length > 0 && res.estado !== 'PENDIENTE' && (
-                          <p className="text-[11px] text-amber-700 mt-1">
-                            Faltan: {res.faltan.slice(0, 4).join(', ')}
-                            {res.faltan.length > 4 ? ` +${res.faltan.length - 4}` : ''}
+                    <div key={ronda.id || ronda.nombre} className="px-4 py-3 space-y-1">
+                      <div className="flex flex-wrap items-start gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-slate-800">{ronda.nombre}</p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {res.puntosHechos}/{res.puntosActivos} puntos
+                            {ronda.frecuenciaMinutos
+                              ? ` · cada ${ronda.frecuenciaMinutos} min`
+                              : ' · 1 vuelta / turno'}
+                            {ronda.horaInicio ? ` · inicia ${ronda.horaInicio}` : ''}
+                            {` · ~${tiempos.duracionEstimadaMinutos} min/vuelta`}
+                            {' · '}última {fmtHora(res.ultimaMarcaMs)}
                           </p>
-                        )}
-                        {activos.length > 0 && res.estado === 'PENDIENTE' && (
-                          <p className="text-[11px] text-slate-400 mt-1">
-                            Circuito: {activos.map((p) => p.nombre).join(' → ')}
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            {etiquetaDiasRonda(ronda.diasSemana)} · {etiquetaBandasRonda(ronda.bandasAplicables)}
                           </p>
-                        )}
+                          {demora && (
+                            <p className="text-[11px] font-bold text-rose-700 mt-1 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 inline-block">
+                              {demora.mensaje}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-black uppercase ${TONO_CLS[tono]}`}
+                        >
+                          {demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado)}
+                        </span>
                       </div>
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-black uppercase ${TONO_CLS[tono]}`}
-                      >
-                        {etiquetaEstadoCumplimiento(res.estado)}
-                      </span>
+
+                      {activos.length > 0 && (
+                        <RondaCircuitoStepper
+                          ronda={ronda}
+                          marcas={marcasObj}
+                          nowMs={nowMs}
+                        />
+                      )}
                     </div>
                   );
                 })}

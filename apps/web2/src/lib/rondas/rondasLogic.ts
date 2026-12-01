@@ -1,15 +1,43 @@
 import type {
+  BandaRonda,
+  DiaSemanaRonda,
   EstadoCumplimientoRonda,
   MarcaRondaLite,
   ModoPuntoRonda,
   ObjetivoRonda,
   PuntoRonda,
   ResumenCumplimientoRonda,
+  ResumenTiemposRonda,
+  TramoRonda,
   ValidacionMarcaRonda,
 } from './rondasTypes';
 
 export const RADIO_PUNTO_DEFAULT_M = 80;
 export const QR_RONDA_PREFIX = 'COSP-RONDA';
+/** Velocidad a pie para estimar tramos GPS → minutos. */
+export const VELOCIDAD_CAMINATA_KMH = 4;
+export const MARGEN_ALERTA_DEFAULT_MIN = 5;
+export const MINUTOS_EN_PUNTO_DEFAULT = 1;
+export const MINUTOS_TRAMO_DEFAULT = 3;
+
+export const DIAS_SEMANA_RONDA: Array<{ id: DiaSemanaRonda; label: string; corto: string }> = [
+  { id: 1, label: 'Lunes', corto: 'Lun' },
+  { id: 2, label: 'Martes', corto: 'Mar' },
+  { id: 3, label: 'Miércoles', corto: 'Mié' },
+  { id: 4, label: 'Jueves', corto: 'Jue' },
+  { id: 5, label: 'Viernes', corto: 'Vie' },
+  { id: 6, label: 'Sábado', corto: 'Sáb' },
+  { id: 7, label: 'Domingo', corto: 'Dom' },
+];
+
+export const BANDAS_RONDA: Array<{ id: BandaRonda; label: string }> = [
+  { id: 'M', label: 'Mañana (M)' },
+  { id: 'T', label: 'Tarde (T)' },
+  { id: 'N', label: 'Noche (N)' },
+  { id: 'D12', label: 'Día 12 h' },
+  { id: 'N12', label: 'Noche 12 h' },
+  { id: 'RET', label: 'Retén' },
+];
 
 export function nuevoIdPunto(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -301,7 +329,321 @@ export function crearPuntoRondaDraft(
     lng: partial?.lng ?? null,
     radioM: partial?.radioM && partial.radioM > 0 ? partial.radioM : RADIO_PUNTO_DEFAULT_M,
     qrToken: partial?.qrToken || nuevoQrToken(),
+    minutosHastaSiguiente:
+      partial?.minutosHastaSiguiente == null || !Number.isFinite(Number(partial.minutosHastaSiguiente))
+        ? null
+        : Math.max(0, Math.round(Number(partial.minutosHastaSiguiente))),
+    minutosEnPunto:
+      partial?.minutosEnPunto == null || !Number.isFinite(Number(partial.minutosEnPunto))
+        ? null
+        : Math.max(0, Math.round(Number(partial.minutosEnPunto))),
   };
+}
+
+export function parseHoraHhMm(raw: string | null | undefined): { h: number; m: number } | null {
+  const t = String(raw || '').trim();
+  const match = t.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  return { h: Number(match[1]), m: Number(match[2]) };
+}
+
+export function normalizarDiasSemana(raw: unknown): DiaSemanaRonda[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DiaSemanaRonda[] = [];
+  for (const v of raw) {
+    const n = Number(v);
+    if (n >= 1 && n <= 7 && !out.includes(n as DiaSemanaRonda)) out.push(n as DiaSemanaRonda);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+export function normalizarBandas(raw: unknown): BandaRonda[] {
+  const allowed = new Set(BANDAS_RONDA.map((b) => b.id));
+  if (!Array.isArray(raw)) return [];
+  const out: BandaRonda[] = [];
+  for (const v of raw) {
+    const id = String(v || '').trim().toUpperCase() as BandaRonda;
+    if (allowed.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+export function etiquetaDiasRonda(dias: DiaSemanaRonda[] | null | undefined): string {
+  const list = normalizarDiasSemana(dias || []);
+  if (!list.length) return 'Todos los días';
+  if (list.length === 7) return 'Todos los días';
+  return list
+    .map((d) => DIAS_SEMANA_RONDA.find((x) => x.id === d)?.corto || String(d))
+    .join('·');
+}
+
+export function etiquetaBandasRonda(bandas: BandaRonda[] | null | undefined): string {
+  const list = normalizarBandas(bandas || []);
+  if (!list.length) return 'Todas las bandas';
+  return list.join(' · ');
+}
+
+/** Minutos caminando entre dos coords (ceil, mín. 1 si hay distancia). */
+export function minutosCaminandoEntre(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+  velocidadKmh = VELOCIDAD_CAMINATA_KMH,
+): { minutos: number; metros: number } {
+  const metros = distanciaMetros(a.lat, a.lng, b.lat, b.lng);
+  const kmh = velocidadKmh > 0 ? velocidadKmh : VELOCIDAD_CAMINATA_KMH;
+  const minutos = metros <= 0 ? 0 : Math.max(1, Math.ceil((metros / 1000 / kmh) * 60));
+  return { minutos, metros: Math.round(metros) };
+}
+
+function coordsPunto(p: Pick<PuntoRonda, 'lat' | 'lng'>): { lat: number; lng: number } | null {
+  const lat = Number(p.lat);
+  const lng = Number(p.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  return { lat, lng };
+}
+
+/**
+ * Arma tramos del circuito (incluye cierre último→primero) y la duración total.
+ * Prioridad del tramo: minutosHastaSiguiente manual → estimación GPS → default.
+ */
+export function resumenTiemposRonda(
+  ronda: Pick<ObjetivoRonda, 'puntos' | 'margenAlertaMinutos' | 'duracionEstimadaMinutos'> | null | undefined,
+): ResumenTiemposRonda {
+  const activos = puntosActivos(ronda);
+  const margen =
+    ronda?.margenAlertaMinutos != null && Number(ronda.margenAlertaMinutos) >= 0
+      ? Number(ronda.margenAlertaMinutos)
+      : MARGEN_ALERTA_DEFAULT_MIN;
+
+  if (activos.length === 0) {
+    return {
+      tramos: [],
+      minutosEnPuntos: 0,
+      minutosDesplazamiento: 0,
+      duracionEstimadaMinutos: 0,
+      umbralAlertaVueltaMinutos: margen,
+    };
+  }
+
+  const tramos: TramoRonda[] = [];
+  let minutosEnPuntos = 0;
+  let minutosDesplazamiento = 0;
+
+  for (let i = 0; i < activos.length; i++) {
+    const desde = activos[i];
+    const hasta = activos[(i + 1) % activos.length];
+    const enPunto =
+      desde.minutosEnPunto != null && Number.isFinite(Number(desde.minutosEnPunto))
+        ? Math.max(0, Math.round(Number(desde.minutosEnPunto)))
+        : MINUTOS_EN_PUNTO_DEFAULT;
+    minutosEnPuntos += enPunto;
+
+    // Con un solo punto no hay tramo de circuito (solo permanencia).
+    if (activos.length === 1) continue;
+
+    let minutos: number;
+    let metros: number | null = null;
+    let fuente: TramoRonda['fuente'];
+
+    if (
+      desde.minutosHastaSiguiente != null
+      && Number.isFinite(Number(desde.minutosHastaSiguiente))
+      && Number(desde.minutosHastaSiguiente) >= 0
+    ) {
+      minutos = Math.round(Number(desde.minutosHastaSiguiente));
+      fuente = 'manual';
+      const a = coordsPunto(desde);
+      const b = coordsPunto(hasta);
+      if (a && b) metros = Math.round(distanciaMetros(a.lat, a.lng, b.lat, b.lng));
+    } else {
+      const a = coordsPunto(desde);
+      const b = coordsPunto(hasta);
+      if (a && b) {
+        const est = minutosCaminandoEntre(a, b);
+        minutos = est.minutos;
+        metros = est.metros;
+        fuente = 'gps_estimado';
+      } else {
+        minutos = MINUTOS_TRAMO_DEFAULT;
+        fuente = 'default';
+      }
+    }
+
+    minutosDesplazamiento += minutos;
+    tramos.push({
+      desdePuntoId: desde.id,
+      desdeNombre: desde.nombre,
+      hastaPuntoId: hasta.id,
+      hastaNombre: hasta.nombre,
+      minutos,
+      metros,
+      fuente,
+    });
+  }
+
+  const calculada = minutosEnPuntos + minutosDesplazamiento;
+  const override =
+    ronda?.duracionEstimadaMinutos != null
+    && Number.isFinite(Number(ronda.duracionEstimadaMinutos))
+    && Number(ronda.duracionEstimadaMinutos) > 0
+      ? Math.round(Number(ronda.duracionEstimadaMinutos))
+      : null;
+  const duracionEstimadaMinutos = override ?? calculada;
+
+  return {
+    tramos,
+    minutosEnPuntos,
+    minutosDesplazamiento,
+    duracionEstimadaMinutos,
+    umbralAlertaVueltaMinutos: duracionEstimadaMinutos + margen,
+  };
+}
+
+/** Sugiere minutosHastaSiguiente por GPS (no pisa valores manuales si keepManual). */
+export function sugerirTiemposDesdeGps(
+  puntos: PuntoRonda[],
+  opts?: { keepManual?: boolean; velocidadKmh?: number },
+): PuntoRonda[] {
+  const keepManual = opts?.keepManual !== false;
+  const activos = puntosActivos({ puntos });
+  if (activos.length < 2) return puntos.map((p) => ({ ...p }));
+
+  const sugeridos = new Map<string, number>();
+  for (let i = 0; i < activos.length; i++) {
+    const desde = activos[i];
+    const hasta = activos[(i + 1) % activos.length];
+    if (
+      keepManual
+      && desde.minutosHastaSiguiente != null
+      && Number.isFinite(Number(desde.minutosHastaSiguiente))
+    ) {
+      continue;
+    }
+    const a = coordsPunto(desde);
+    const b = coordsPunto(hasta);
+    if (!a || !b) continue;
+    sugeridos.set(desde.id, minutosCaminandoEntre(a, b, opts?.velocidadKmh).minutos);
+  }
+
+  return puntos.map((p) => {
+    if (!sugeridos.has(p.id)) return { ...p };
+    return { ...p, minutosHastaSiguiente: sugeridos.get(p.id)! };
+  });
+}
+
+/**
+ * Umbral (min) para alertar demora saliendo de un punto hacia el siguiente.
+ * Usa el tramo calculado + margen de la ronda.
+ */
+export function umbralAlertaTramoMin(
+  ronda: Pick<ObjetivoRonda, 'puntos' | 'margenAlertaMinutos'> | null | undefined,
+  puntoId: string,
+): number | null {
+  const tiempos = resumenTiemposRonda(ronda);
+  const tramo = tiempos.tramos.find((t) => t.desdePuntoId === puntoId);
+  if (!tramo) return null;
+  const margen =
+    ronda?.margenAlertaMinutos != null && Number(ronda.margenAlertaMinutos) >= 0
+      ? Number(ronda.margenAlertaMinutos)
+      : MARGEN_ALERTA_DEFAULT_MIN;
+  return tramo.minutos + margen;
+}
+
+export type AlertaDemoraRonda = {
+  tipo: 'TRAMO' | 'VUELTA';
+  puntoDesdeId?: string;
+  puntoDesdeNombre?: string;
+  puntoHastaId?: string;
+  puntoHastaNombre?: string;
+  mensaje: string;
+  umbralMin: number;
+  demoraMin: number;
+};
+
+/**
+ * Detecta demora entre puntos (tramo) o vuelta incompleta fuera de frecuencia/umbral.
+ */
+export function evaluarDemoraRonda(input: {
+  ronda: ObjetivoRonda | null | undefined;
+  marcas: readonly MarcaRondaLite[];
+  nowMs: number;
+}): AlertaDemoraRonda | null {
+  const ronda = input.ronda;
+  if (!ronda || ronda.activo === false) return null;
+  const activos = puntosActivos(ronda);
+  if (activos.length < 1) return null;
+
+  const tiempos = resumenTiemposRonda(ronda);
+  const freqMin = ronda.frecuenciaMinutos;
+  const ventanaMs =
+    freqMin != null && Number(freqMin) > 0
+      ? Number(freqMin) * 60_000
+      : tiempos.umbralAlertaVueltaMinutos * 60_000;
+  const desdeMs = input.nowMs - Math.max(ventanaMs, 60_000);
+
+  const ultimaPorPunto = new Map<string, number>();
+  let ultimaMarcaMs: number | null = null;
+  for (const m of input.marcas) {
+    if (m.objectiveId !== ronda.objectiveId) continue;
+    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
+    const pid = String(m.puntoRondaId || '').trim();
+    if (!pid || m.createdAtMs < desdeMs) continue;
+    if (!activos.some((p) => p.id === pid)) continue;
+    const prev = ultimaPorPunto.get(pid) || 0;
+    if (m.createdAtMs > prev) ultimaPorPunto.set(pid, m.createdAtMs);
+    if (ultimaMarcaMs == null || m.createdAtMs > ultimaMarcaMs) ultimaMarcaMs = m.createdAtMs;
+  }
+
+  const hechos = new Set(ultimaPorPunto.keys());
+  if (hechos.size >= activos.length) return null;
+
+  // Demora de tramo: último punto hecho → siguiente pendiente
+  let ultimoHechoIdx = -1;
+  for (let i = 0; i < activos.length; i++) {
+    if (hechos.has(activos[i].id)) ultimoHechoIdx = i;
+  }
+  if (ultimoHechoIdx >= 0 && ultimoHechoIdx < activos.length - 1) {
+    const desde = activos[ultimoHechoIdx];
+    const hasta = activos[ultimoHechoIdx + 1];
+    if (!hechos.has(hasta.id)) {
+      const at = ultimaPorPunto.get(desde.id);
+      const umbral = umbralAlertaTramoMin(ronda, desde.id);
+      if (at != null && umbral != null) {
+        const demoraMin = Math.floor((input.nowMs - at) / 60_000);
+        if (demoraMin > umbral) {
+          return {
+            tipo: 'TRAMO',
+            puntoDesdeId: desde.id,
+            puntoDesdeNombre: desde.nombre,
+            puntoHastaId: hasta.id,
+            puntoHastaNombre: hasta.nombre,
+            mensaje: `Demora ${desde.nombre} → ${hasta.nombre}: ${demoraMin} min (umbral ${umbral})`,
+            umbralMin: umbral,
+            demoraMin,
+          };
+        }
+      }
+    }
+  }
+
+  // Vuelta incompleta fuera de frecuencia / umbral de vuelta
+  if (ultimaMarcaMs != null && hechos.size > 0 && hechos.size < activos.length) {
+    const umbralVuelta =
+      freqMin != null && Number(freqMin) > 0
+        ? Number(freqMin)
+        : tiempos.umbralAlertaVueltaMinutos;
+    const demoraMin = Math.floor((input.nowMs - ultimaMarcaMs) / 60_000);
+    if (demoraMin > umbralVuelta) {
+      return {
+        tipo: 'VUELTA',
+        mensaje: `Vuelta incompleta hace ${demoraMin} min (umbral ${umbralVuelta})`,
+        umbralMin: umbralVuelta,
+        demoraMin,
+      };
+    }
+  }
+
+  return null;
 }
 
 export type ResultadoValidacionMarca = {

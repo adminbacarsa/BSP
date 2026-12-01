@@ -4695,3 +4695,11 @@ export {
   syncWhatsAppCloudPhoneIndex,
 } from './whatsapp/waCloudCredentials';
 export { whatsappCloudWebhook } from './whatsapp/waCloudWebhook';
+export {
+  rondaSesionStart,
+  rondaSesionGpsTick,
+  rondaSesionQr,
+  rondaSesionEnd,
+} from './rondas/rondaSesionCallables';
+export { onWaCloudInboxRonda } from './rondas/onWaCloudInboxRonda';
+export { scheduledRondaDemoras } from './rondas/scheduledRondaDemoras';

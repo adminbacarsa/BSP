@@ -764,6 +764,10 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
               objectiveId={objectiveId}
               busy={saving}
               onMarcar={handleMarcaCircuito}
+              employeeId={empleadoId || auth.currentUser?.uid || ''}
+              empleadoNombre={empleadoNombre}
+              shiftId={turno?.id || ''}
+              phone={(turno as { phone?: string } | null | undefined)?.phone || ''}
             />
           )}
 

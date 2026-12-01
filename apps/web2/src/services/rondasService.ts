@@ -43,7 +43,50 @@ function cleanPuntos(puntos: PuntoRonda[] | undefined): PuntoRonda[] {
     lng: p.lng == null || !Number.isFinite(Number(p.lng)) ? null : Number(p.lng),
     radioM: Number(p.radioM) > 0 ? Number(p.radioM) : 80,
     qrToken: String(p.qrToken || '').trim(),
+    minutosHastaSiguiente:
+      p.minutosHastaSiguiente == null || !Number.isFinite(Number(p.minutosHastaSiguiente))
+        ? null
+        : Math.max(0, Math.round(Number(p.minutosHastaSiguiente))),
+    minutosEnPunto:
+      p.minutosEnPunto == null || !Number.isFinite(Number(p.minutosEnPunto))
+        ? null
+        : Math.max(0, Math.round(Number(p.minutosEnPunto))),
   }));
+}
+
+function cleanAgenda(data: Partial<ObjetivoRonda>): {
+  horaInicio: string | null;
+  diasSemana: ObjetivoRonda['diasSemana'];
+  bandasAplicables: ObjetivoRonda['bandasAplicables'];
+  margenAlertaMinutos: number | null;
+  duracionEstimadaMinutos: number | null;
+} {
+  const horaRaw = String(data.horaInicio || '').trim();
+  const horaInicio = /^([01]?\d|2[0-3]):([0-5]\d)$/.test(horaRaw) ? horaRaw : null;
+  const dias = Array.isArray(data.diasSemana)
+    ? data.diasSemana
+        .map((d) => Number(d))
+        .filter((n): n is 1 | 2 | 3 | 4 | 5 | 6 | 7 => n >= 1 && n <= 7)
+    : [];
+  const bandasOk = new Set(['M', 'T', 'N', 'D12', 'N12', 'RET']);
+  const bandas = Array.isArray(data.bandasAplicables)
+    ? data.bandasAplicables
+        .map((b) => String(b || '').trim().toUpperCase())
+        .filter((b): b is NonNullable<ObjetivoRonda['bandasAplicables']>[number] => bandasOk.has(b))
+    : [];
+  return {
+    horaInicio,
+    diasSemana: [...new Set(dias)].sort((a, b) => a - b),
+    bandasAplicables: [...new Set(bandas)],
+    margenAlertaMinutos:
+      data.margenAlertaMinutos == null || !Number.isFinite(Number(data.margenAlertaMinutos))
+        ? null
+        : Math.max(0, Math.round(Number(data.margenAlertaMinutos))),
+    duracionEstimadaMinutos:
+      data.duracionEstimadaMinutos == null || !Number.isFinite(Number(data.duracionEstimadaMinutos))
+        ? null
+        : Math.max(0, Math.round(Number(data.duracionEstimadaMinutos))),
+  };
 }
 
 export const rondasService = {
@@ -162,6 +205,7 @@ export const rondasService = {
     if (puntos.some((p) => !p.id || !p.qrToken)) {
       throw new Error('Cada punto necesita id y token QR');
     }
+    const agenda = cleanAgenda(data);
     const ref = await addDoc(collection(db, RONDAS), {
       empresaId,
       clientId: String(data.clientId || '').trim(),
@@ -174,6 +218,7 @@ export const rondasService = {
         data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
           ? null
           : Number(data.frecuenciaMinutos),
+      ...agenda,
       puntos,
       creadoPorUid: data.creadoPorUid || '',
       creadoPorNombre: data.creadoPorNombre || '',
@@ -185,7 +230,22 @@ export const rondasService = {
 
   async updateRonda(
     id: string,
-    patch: Partial<Pick<ObjetivoRonda, 'nombre' | 'frecuenciaMinutos' | 'puntos' | 'activo' | 'objectiveName' | 'clientName'>> & {
+    patch: Partial<
+      Pick<
+        ObjetivoRonda,
+        | 'nombre'
+        | 'frecuenciaMinutos'
+        | 'horaInicio'
+        | 'diasSemana'
+        | 'bandasAplicables'
+        | 'margenAlertaMinutos'
+        | 'duracionEstimadaMinutos'
+        | 'puntos'
+        | 'activo'
+        | 'objectiveName'
+        | 'clientName'
+      >
+    > & {
       actualizadoPorUid?: string;
       actualizadoPorNombre?: string;
     },
@@ -199,6 +259,24 @@ export const rondasService = {
         patch.frecuenciaMinutos == null || Number(patch.frecuenciaMinutos) <= 0
           ? null
           : Number(patch.frecuenciaMinutos);
+    }
+    if (
+      patch.horaInicio !== undefined
+      || patch.diasSemana !== undefined
+      || patch.bandasAplicables !== undefined
+      || patch.margenAlertaMinutos !== undefined
+      || patch.duracionEstimadaMinutos !== undefined
+    ) {
+      const agenda = cleanAgenda(patch);
+      if (patch.horaInicio !== undefined) payload.horaInicio = agenda.horaInicio;
+      if (patch.diasSemana !== undefined) payload.diasSemana = agenda.diasSemana;
+      if (patch.bandasAplicables !== undefined) payload.bandasAplicables = agenda.bandasAplicables;
+      if (patch.margenAlertaMinutos !== undefined) {
+        payload.margenAlertaMinutos = agenda.margenAlertaMinutos;
+      }
+      if (patch.duracionEstimadaMinutos !== undefined) {
+        payload.duracionEstimadaMinutos = agenda.duracionEstimadaMinutos;
+      }
     }
     if (patch.puntos) {
       const puntos = cleanPuntos(patch.puntos);

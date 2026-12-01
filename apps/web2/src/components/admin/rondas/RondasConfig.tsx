@@ -1,28 +1,53 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Copy, MapPin, Navigation, Plus, QrCode, RefreshCw, Trash2, X,
+  Clock3, Copy, MapPin, Navigation, Plus, QrCode, RefreshCw, Route, Trash2, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import SupervisionClienteObjetivoPicker from '@/components/admin/supervision/SupervisionClienteObjetivoPicker';
 import type { SupervisorObjective } from '@/hooks/useSupervisorScope';
 import RondaQrSticker from '@/components/admin/rondas/RondaQrSticker';
 import {
+  BANDAS_RONDA,
   crearPuntoRondaDraft,
+  DIAS_SEMANA_RONDA,
+  etiquetaBandasRonda,
+  etiquetaDiasRonda,
   etiquetaModoPunto,
   formatearCoordenadas,
+  MARGEN_ALERTA_DEFAULT_MIN,
   nuevoQrToken,
   parseCoordenadasPegadas,
+  parseHoraHhMm,
   puntosActivos,
   RADIO_PUNTO_DEFAULT_M,
+  resumenTiemposRonda,
+  sugerirTiemposDesdeGps,
 } from '@/lib/rondas/rondasLogic';
 import { copiarImagenQrRonda } from '@/lib/rondas/rondaQrImagen';
-import type { ModoPuntoRonda, ObjetivoRonda, PuntoRonda } from '@/lib/rondas/rondasTypes';
+import type {
+  BandaRonda,
+  DiaSemanaRonda,
+  ModoPuntoRonda,
+  ObjetivoRonda,
+  PuntoRonda,
+} from '@/lib/rondas/rondasTypes';
 import { rondasService, type ObjetivoLiteRonda } from '@/services/rondasService';
 
 const MODOS: ModoPuntoRonda[] = ['qr_o_gps', 'qr', 'gps', 'qr_y_gps'];
 
 function emptyDraft(orden = 1): PuntoRonda {
-  return crearPuntoRondaDraft({ nombre: `Punto ${orden}` }, orden);
+  return crearPuntoRondaDraft(
+    { nombre: `Punto ${orden}`, minutosEnPunto: 1, minutosHastaSiguiente: null },
+    orden,
+  );
+}
+
+function toggleDia(list: DiaSemanaRonda[], id: DiaSemanaRonda): DiaSemanaRonda[] {
+  return list.includes(id) ? list.filter((d) => d !== id) : [...list, id].sort((a, b) => a - b);
+}
+
+function toggleBanda(list: BandaRonda[], id: BandaRonda): BandaRonda[] {
+  return list.includes(id) ? list.filter((b) => b !== id) : [...list, id];
 }
 
 export default function RondasConfig({
@@ -44,11 +69,15 @@ export default function RondasConfig({
   const [objectiveId, setObjectiveId] = useState('');
   const [nombre, setNombre] = useState('Ronda perímetro');
   const [frecuenciaMinutos, setFrecuenciaMinutos] = useState<string>('120');
+  const [horaInicio, setHoraInicio] = useState('');
+  const [diasSemana, setDiasSemana] = useState<DiaSemanaRonda[]>([]);
+  const [bandasAplicables, setBandasAplicables] = useState<BandaRonda[]>([]);
+  const [margenAlertaMinutos, setMargenAlertaMinutos] = useState(String(MARGEN_ALERTA_DEFAULT_MIN));
+  const [duracionOverride, setDuracionOverride] = useState('');
   const [puntos, setPuntos] = useState<PuntoRonda[]>([emptyDraft(1)]);
   const [saving, setSaving] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [stickerPunto, setStickerPunto] = useState<PuntoRonda | null>(null);
-  /** Texto libre de coords mientras se pega/edita (evita pelear con lat/lng ya parseados). */
   const [coordsDraft, setCoordsDraft] = useState<Record<string, string>>({});
 
   const pickerObjectives: SupervisorObjective[] = useMemo(
@@ -64,10 +93,27 @@ export default function RondasConfig({
 
   const objetivoSel = objectives.find((o) => o.id === objectiveId);
 
+  const tiempos = useMemo(
+    () =>
+      resumenTiemposRonda({
+        puntos,
+        margenAlertaMinutos:
+          margenAlertaMinutos.trim() === '' ? MARGEN_ALERTA_DEFAULT_MIN : Number(margenAlertaMinutos),
+        duracionEstimadaMinutos:
+          duracionOverride.trim() === '' ? null : Number(duracionOverride),
+      }),
+    [puntos, margenAlertaMinutos, duracionOverride],
+  );
+
   const resetForm = () => {
     setEditId(null);
     setNombre('Ronda perímetro');
     setFrecuenciaMinutos('120');
+    setHoraInicio('');
+    setDiasSemana([]);
+    setBandasAplicables([]);
+    setMargenAlertaMinutos(String(MARGEN_ALERTA_DEFAULT_MIN));
+    setDuracionOverride('');
     setPuntos([emptyDraft(1)]);
     setCoordsDraft({});
   };
@@ -79,6 +125,15 @@ export default function RondasConfig({
     setObjectiveId(r.objectiveId);
     setNombre(r.nombre);
     setFrecuenciaMinutos(r.frecuenciaMinutos != null ? String(r.frecuenciaMinutos) : '');
+    setHoraInicio(r.horaInicio || '');
+    setDiasSemana(Array.isArray(r.diasSemana) ? [...r.diasSemana] : []);
+    setBandasAplicables(Array.isArray(r.bandasAplicables) ? [...r.bandasAplicables] : []);
+    setMargenAlertaMinutos(
+      r.margenAlertaMinutos != null ? String(r.margenAlertaMinutos) : String(MARGEN_ALERTA_DEFAULT_MIN),
+    );
+    setDuracionOverride(
+      r.duracionEstimadaMinutos != null ? String(r.duracionEstimadaMinutos) : '',
+    );
     const next =
       (r.puntos || []).length
         ? r.puntos.map((p, i) => crearPuntoRondaDraft(p, p.orden || i + 1))
@@ -148,6 +203,17 @@ export default function RondasConfig({
     toast.success('GPS del objetivo aplicado al punto');
   };
 
+  const estimarTramosGps = (pisarManual: boolean) => {
+    const next = sugerirTiemposDesdeGps(puntos, { keepManual: !pisarManual });
+    setPuntos(next);
+    setDuracionOverride('');
+    toast.success(
+      pisarManual
+        ? 'Tiempos entre puntos recalculados desde GPS (caminata ~4 km/h)'
+        : 'Completé los tramos vacíos desde GPS',
+    );
+  };
+
   const copiarQrImagen = async (punto: PuntoRonda) => {
     if (!empresaId || !objectiveId) {
       toast.error('Elegí el objetivo');
@@ -190,10 +256,22 @@ export default function RondasConfig({
         return;
       }
     }
+    if (horaInicio.trim() && !parseHoraHhMm(horaInicio)) {
+      toast.error('Hora de inicio inválida (usá HH:mm)');
+      return;
+    }
 
     setSaving(true);
     try {
       const freq = frecuenciaMinutos.trim() === '' ? null : Number(frecuenciaMinutos);
+      const margen =
+        margenAlertaMinutos.trim() === ''
+          ? MARGEN_ALERTA_DEFAULT_MIN
+          : Number(margenAlertaMinutos);
+      const duracion =
+        duracionOverride.trim() === ''
+          ? tiempos.duracionEstimadaMinutos
+          : Number(duracionOverride);
       const payloadPuntos = puntos.map((p, i) => ({
         ...p,
         orden: i + 1,
@@ -201,10 +279,19 @@ export default function RondasConfig({
         qrToken: p.qrToken || nuevoQrToken(),
       }));
 
+      const agenda = {
+        horaInicio: horaInicio.trim() || null,
+        diasSemana,
+        bandasAplicables,
+        margenAlertaMinutos: Number.isFinite(margen) ? margen : MARGEN_ALERTA_DEFAULT_MIN,
+        duracionEstimadaMinutos: Number.isFinite(duracion) && duracion > 0 ? duracion : null,
+      };
+
       if (editId) {
         await rondasService.updateRonda(editId, {
           nombre: nombre.trim() || 'Ronda',
           frecuenciaMinutos: freq != null && Number.isFinite(freq) ? freq : null,
+          ...agenda,
           puntos: payloadPuntos,
           actualizadoPorUid: userUid,
           actualizadoPorNombre: userName,
@@ -219,6 +306,7 @@ export default function RondasConfig({
           objectiveName: objetivoSel.name,
           nombre: nombre.trim() || 'Ronda',
           frecuenciaMinutos: freq != null && Number.isFinite(freq) ? freq : null,
+          ...agenda,
           puntos: payloadPuntos,
           creadoPorUid: userUid,
           creadoPorNombre: userName,
@@ -284,31 +372,203 @@ export default function RondasConfig({
             onObjectiveChange={setObjectiveId}
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Nombre</label>
-              <input
-                value={nombre}
-                disabled={!canEdit}
-                onChange={(e) => setNombre(e.target.value)}
-                className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-slate-50 disabled:opacity-60"
-              />
+          <div>
+            <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Nombre</label>
+            <input
+              value={nombre}
+              disabled={!canEdit}
+              onChange={(e) => setNombre(e.target.value)}
+              className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-slate-50 disabled:opacity-60"
+            />
+          </div>
+
+          {/* Cuándo se hace / inicia / en qué */}
+          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-3">
+            <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600 flex items-center gap-1.5">
+              <Clock3 size={12} /> Agenda operativa
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[10px] font-black uppercase text-slate-500 ml-0.5">
+                  Cuándo se hace · frecuencia (min)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  step={15}
+                  value={frecuenciaMinutos}
+                  disabled={!canEdit}
+                  onChange={(e) => setFrecuenciaMinutos(e.target.value)}
+                  placeholder="Vacío = 1 / turno"
+                  className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Cada cuánto debe cerrar una vuelta.</p>
+              </div>
+              <div>
+                <label className="text-[10px] font-black uppercase text-slate-500 ml-0.5">
+                  Cuándo inicia · hora
+                </label>
+                <input
+                  type="time"
+                  value={horaInicio}
+                  disabled={!canEdit}
+                  onChange={(e) => setHoraInicio(e.target.value)}
+                  className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Primera vuelta del turno (opcional).</p>
+              </div>
+              <div>
+                <label className="text-[10px] font-black uppercase text-slate-500 ml-0.5">
+                  Margen alerta (min)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={margenAlertaMinutos}
+                  disabled={!canEdit}
+                  onChange={(e) => setMargenAlertaMinutos(e.target.value)}
+                  className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">Holgura sobre cada tramo / vuelta.</p>
+              </div>
             </div>
+
             <div>
-              <label className="text-[10px] font-black uppercase text-slate-400 ml-1">
-                Frecuencia (min) — vacío = 1 vuelta/turno
+              <label className="text-[10px] font-black uppercase text-slate-500">
+                Días · vacío = todos
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {DIAS_SEMANA_RONDA.map((d) => {
+                  const on = diasSemana.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => setDiasSemana((prev) => toggleDia(prev, d.id))}
+                      className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all disabled:opacity-50 ${
+                        on
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-500 border-slate-200 hover:border-indigo-200'
+                      }`}
+                    >
+                      {d.corto}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-black uppercase text-slate-500">
+                En qué se hace · bandas · vacío = todas
+              </label>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {BANDAS_RONDA.map((b) => {
+                  const on = bandasAplicables.includes(b.id);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => setBandasAplicables((prev) => toggleBanda(prev, b.id))}
+                      className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all disabled:opacity-50 ${
+                        on
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-500 border-slate-200 hover:border-emerald-200'
+                      }`}
+                    >
+                      {b.id}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Tiempos del circuito */}
+          <div className="rounded-2xl border border-violet-100 bg-violet-50/40 p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] font-black uppercase tracking-widest text-violet-700 flex items-center gap-1.5">
+                <Route size={12} /> Tiempos del circuito
+              </p>
+              {canEdit && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => estimarTramosGps(false)}
+                    className="px-2.5 py-1.5 rounded-xl border border-violet-200 bg-white text-violet-700 text-[10px] font-black uppercase"
+                  >
+                    Estimar vacíos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => estimarTramosGps(true)}
+                    className="px-2.5 py-1.5 rounded-xl border border-violet-300 bg-violet-600 text-white text-[10px] font-black uppercase"
+                  >
+                    Recalcular GPS
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-xl bg-white border border-violet-100 px-2.5 py-2">
+                <p className="text-[9px] font-black uppercase text-slate-400">En puntos</p>
+                <p className="text-sm font-black text-slate-800">{tiempos.minutosEnPuntos} min</p>
+              </div>
+              <div className="rounded-xl bg-white border border-violet-100 px-2.5 py-2">
+                <p className="text-[9px] font-black uppercase text-slate-400">Tramos</p>
+                <p className="text-sm font-black text-slate-800">{tiempos.minutosDesplazamiento} min</p>
+              </div>
+              <div className="rounded-xl bg-white border border-violet-100 px-2.5 py-2">
+                <p className="text-[9px] font-black uppercase text-slate-400">Vuelta total</p>
+                <p className="text-sm font-black text-indigo-700">{tiempos.duracionEstimadaMinutos} min</p>
+              </div>
+              <div className="rounded-xl bg-white border border-violet-100 px-2.5 py-2">
+                <p className="text-[9px] font-black uppercase text-slate-400">Alerta vuelta</p>
+                <p className="text-sm font-black text-amber-700">{tiempos.umbralAlertaVueltaMinutos} min</p>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-black uppercase text-slate-500 ml-0.5">
+                Duración total (override, min) — vacío = calculada
               </label>
               <input
                 type="number"
-                min={15}
-                step={15}
-                value={frecuenciaMinutos}
+                min={1}
+                value={duracionOverride}
                 disabled={!canEdit}
-                onChange={(e) => setFrecuenciaMinutos(e.target.value)}
-                placeholder="Ej. 120"
-                className="w-full mt-1 px-3 py-2.5 rounded-2xl border border-slate-200 text-sm font-bold bg-slate-50 disabled:opacity-60"
+                onChange={(e) => setDuracionOverride(e.target.value)}
+                placeholder={String(tiempos.minutosEnPuntos + tiempos.minutosDesplazamiento || '')}
+                className="w-full mt-1 px-3 py-2 rounded-2xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
               />
             </div>
+
+            {tiempos.tramos.length > 0 && (
+              <div className="space-y-1">
+                {tiempos.tramos.map((t) => (
+                  <div
+                    key={`${t.desdePuntoId}-${t.hastaPuntoId}`}
+                    className="flex items-center justify-between gap-2 text-[11px] bg-white/80 border border-violet-100 rounded-xl px-2.5 py-1.5"
+                  >
+                    <span className="font-bold text-slate-700 truncate">
+                      {t.desdeNombre} → {t.hastaNombre}
+                    </span>
+                    <span className="font-black text-violet-700 whitespace-nowrap">
+                      {t.minutos} min
+                      {t.metros != null ? ` · ${t.metros} m` : ''}
+                      <span className="text-[9px] text-slate-400 font-bold ml-1 uppercase">
+                        {t.fuente === 'manual' ? 'manual' : t.fuente === 'gps_estimado' ? 'gps' : 'def'}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -325,158 +585,202 @@ export default function RondasConfig({
               )}
             </div>
 
-            {puntos.map((p, idx) => (
-              <div
-                key={p.id}
-                className={`rounded-2xl border p-3 space-y-2 ${
-                  p.activo === false ? 'border-slate-100 bg-slate-50 opacity-70' : 'border-slate-200 bg-slate-50/80'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black text-slate-400 w-6">{idx + 1}</span>
-                  <input
-                    value={p.nombre}
-                    disabled={!canEdit}
-                    onChange={(e) => updatePunto(p.id, { nombre: e.target.value })}
-                    className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
-                    placeholder="Nombre del punto"
-                  />
-                  {canEdit && puntos.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removePunto(p.id)}
-                      className="p-2 rounded-xl text-rose-500 hover:bg-rose-50"
-                      title="Quitar punto"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
-                    value={p.modo}
-                    disabled={!canEdit}
-                    onChange={(e) => updatePunto(p.id, { modo: e.target.value as ModoPuntoRonda })}
-                    className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
-                  >
-                    {MODOS.map((m) => (
-                      <option key={m} value={m}>
-                        {etiquetaModoPunto(m)}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => copiarQrImagen(p)}
-                      className="flex-1 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
-                    >
-                      <Copy size={12} /> Copiar imagen
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!objectiveId) {
-                          toast.error('Elegí el objetivo');
-                          return;
-                        }
-                        setStickerPunto(p);
-                      }}
-                      className="flex-1 py-2 rounded-xl border border-violet-200 bg-violet-50 text-violet-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
-                    >
-                      <QrCode size={12} /> Sticker
-                    </button>
-                    {canEdit && (
+            {puntos.map((p, idx) => {
+              const siguiente = puntos[(idx + 1) % puntos.length];
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-2xl border p-3 space-y-2 ${
+                    p.activo === false ? 'border-slate-100 bg-slate-50 opacity-70' : 'border-slate-200 bg-slate-50/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-black text-slate-400 w-6">{idx + 1}</span>
+                    <input
+                      value={p.nombre}
+                      disabled={!canEdit}
+                      onChange={(e) => updatePunto(p.id, { nombre: e.target.value })}
+                      className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 text-sm font-bold bg-white disabled:opacity-60"
+                      placeholder="Nombre del punto"
+                    />
+                    {canEdit && puntos.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => updatePunto(p.id, { qrToken: nuevoQrToken() })}
-                        className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-500 text-[10px] font-black"
-                        title="Regenerar token"
+                        onClick={() => removePunto(p.id)}
+                        className="p-2 rounded-xl text-rose-500 hover:bg-rose-50"
+                        title="Quitar punto"
                       >
-                        <RefreshCw size={12} />
+                        <Trash2 size={14} />
                       </button>
                     )}
                   </div>
-                </div>
 
-                {p.modo !== 'qr' && (
-                  <div className="space-y-2">
-                    <input
-                      type="text"
-                      inputMode="decimal"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={p.modo}
                       disabled={!canEdit}
-                      value={
-                        coordsDraft[p.id] !== undefined
-                          ? coordsDraft[p.id]
-                          : formatearCoordenadas(p.lat, p.lng)
-                      }
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setCoordsDraft((prev) => ({ ...prev, [p.id]: raw }));
-                        const par = parseCoordenadasPegadas(raw);
-                        if (par) {
-                          updatePunto(p.id, { lat: par.lat, lng: par.lng });
-                        } else if (!raw.trim()) {
-                          updatePunto(p.id, { lat: null, lng: null });
-                        }
-                      }}
-                      onPaste={(e) => {
-                        const raw = e.clipboardData.getData('text');
-                        if (!parseCoordenadasPegadas(raw)) return;
-                        e.preventDefault();
-                        aplicarCoordsPunto(p.id, raw, { toastOk: true });
-                      }}
-                      onBlur={() => {
-                        const raw = coordsDraft[p.id];
-                        if (raw == null) return;
-                        if (!raw.trim()) {
-                          updatePunto(p.id, { lat: null, lng: null });
-                          setCoordsDraft((prev) => ({ ...prev, [p.id]: '' }));
-                          return;
-                        }
-                        if (!parseCoordenadasPegadas(raw)) {
-                          toast.error('Usá el formato lat, lng (ej. -31.44, -64.35)');
-                          setCoordsDraft((prev) => ({
-                            ...prev,
-                            [p.id]: formatearCoordenadas(p.lat, p.lng),
-                          }));
-                        }
-                      }}
-                      placeholder="Pegá lat, lng  (−31.44, −64.35)"
-                      className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="number"
-                        disabled={!canEdit}
-                        value={p.radioM}
-                        onChange={(e) =>
-                          updatePunto(p.id, {
-                            radioM: Number(e.target.value) > 0 ? Number(e.target.value) : RADIO_PUNTO_DEFAULT_M,
-                          })
-                        }
-                        placeholder="Radio m"
-                        className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
-                      />
+                      onChange={(e) => updatePunto(p.id, { modo: e.target.value as ModoPuntoRonda })}
+                      className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                    >
+                      {MODOS.map((m) => (
+                        <option key={m} value={m}>
+                          {etiquetaModoPunto(m)}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copiarQrImagen(p)}
+                        className="flex-1 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                      >
+                        <Copy size={12} /> Copiar imagen
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!objectiveId) {
+                            toast.error('Elegí el objetivo');
+                            return;
+                          }
+                          setStickerPunto(p);
+                        }}
+                        className="flex-1 py-2 rounded-xl border border-violet-200 bg-violet-50 text-violet-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                      >
+                        <QrCode size={12} /> Sticker
+                      </button>
                       {canEdit && (
                         <button
                           type="button"
-                          onClick={() => usarGpsObjetivo(p.id)}
-                          className="py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                          onClick={() => updatePunto(p.id, { qrToken: nuevoQrToken() })}
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-slate-500 text-[10px] font-black"
+                          title="Regenerar token"
                         >
-                          <MapPin size={12} /> GPS obj.
+                          <RefreshCw size={12} />
                         </button>
                       )}
                     </div>
                   </div>
-                )}
 
-                <p className="text-[10px] text-slate-400 font-mono truncate">
-                  token {p.qrToken}
-                </p>
-              </div>
-            ))}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[9px] font-black uppercase text-slate-400">
+                        Min en punto
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={!canEdit}
+                        value={p.minutosEnPunto ?? ''}
+                        onChange={(e) =>
+                          updatePunto(p.id, {
+                            minutosEnPunto:
+                              e.target.value.trim() === '' ? null : Math.max(0, Number(e.target.value)),
+                          })
+                        }
+                        placeholder="1"
+                        className="w-full mt-0.5 px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[9px] font-black uppercase text-slate-400">
+                        Min hasta {siguiente?.nombre || 'siguiente'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={!canEdit || puntos.length < 2}
+                        value={p.minutosHastaSiguiente ?? ''}
+                        onChange={(e) =>
+                          updatePunto(p.id, {
+                            minutosHastaSiguiente:
+                              e.target.value.trim() === '' ? null : Math.max(0, Number(e.target.value)),
+                          })
+                        }
+                        placeholder="auto / GPS"
+                        className="w-full mt-0.5 px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                      />
+                    </div>
+                  </div>
+
+                  {p.modo !== 'qr' && (
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!canEdit}
+                        value={
+                          coordsDraft[p.id] !== undefined
+                            ? coordsDraft[p.id]
+                            : formatearCoordenadas(p.lat, p.lng)
+                        }
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setCoordsDraft((prev) => ({ ...prev, [p.id]: raw }));
+                          const par = parseCoordenadasPegadas(raw);
+                          if (par) {
+                            updatePunto(p.id, { lat: par.lat, lng: par.lng });
+                          } else if (!raw.trim()) {
+                            updatePunto(p.id, { lat: null, lng: null });
+                          }
+                        }}
+                        onPaste={(e) => {
+                          const raw = e.clipboardData.getData('text');
+                          if (!parseCoordenadasPegadas(raw)) return;
+                          e.preventDefault();
+                          aplicarCoordsPunto(p.id, raw, { toastOk: true });
+                        }}
+                        onBlur={() => {
+                          const raw = coordsDraft[p.id];
+                          if (raw == null) return;
+                          if (!raw.trim()) {
+                            updatePunto(p.id, { lat: null, lng: null });
+                            setCoordsDraft((prev) => ({ ...prev, [p.id]: '' }));
+                            return;
+                          }
+                          if (!parseCoordenadasPegadas(raw)) {
+                            toast.error('Usá el formato lat, lng (ej. -31.44, -64.35)');
+                            setCoordsDraft((prev) => ({
+                              ...prev,
+                              [p.id]: formatearCoordenadas(p.lat, p.lng),
+                            }));
+                          }
+                        }}
+                        placeholder="Pegá lat, lng  (−31.44, −64.35)"
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          disabled={!canEdit}
+                          value={p.radioM}
+                          onChange={(e) =>
+                            updatePunto(p.id, {
+                              radioM: Number(e.target.value) > 0 ? Number(e.target.value) : RADIO_PUNTO_DEFAULT_M,
+                            })
+                          }
+                          placeholder="Radio m"
+                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                        />
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => usarGpsObjetivo(p.id)}
+                            className="py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                          >
+                            <MapPin size={12} /> GPS obj.
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-[10px] text-slate-400 font-mono truncate">
+                    token {p.qrToken}
+                  </p>
+                </div>
+              );
+            })}
           </div>
 
           {canEdit && (
@@ -500,46 +804,54 @@ export default function RondasConfig({
             Ninguna ronda todavía.
           </div>
         ) : (
-          rondas.map((r) => (
-            <div
-              key={r.id}
-              className="rounded-2xl border border-slate-200 bg-white shadow-sm p-3 space-y-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black uppercase text-slate-400 truncate">
-                    {r.clientName}
-                  </p>
-                  <p className="text-sm font-black text-slate-900 truncate">{r.objectiveName}</p>
-                  <p className="text-xs font-bold text-indigo-700 mt-0.5 flex items-center gap-1">
-                    <Navigation size={12} /> {r.nombre}
-                  </p>
+          rondas.map((r) => {
+            const t = resumenTiemposRonda(r);
+            return (
+              <div
+                key={r.id}
+                className="rounded-2xl border border-slate-200 bg-white shadow-sm p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-black uppercase text-slate-400 truncate">
+                      {r.clientName}
+                    </p>
+                    <p className="text-sm font-black text-slate-900 truncate">{r.objectiveName}</p>
+                    <p className="text-xs font-bold text-indigo-700 mt-0.5 flex items-center gap-1">
+                      <Navigation size={12} /> {r.nombre}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                {puntosActivos(r).length} puntos
-                {r.frecuenciaMinutos ? ` · cada ${r.frecuenciaMinutos} min` : ' · 1 vuelta/turno'}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => loadRonda(r)}
-                  className="flex-1 py-2 rounded-xl border border-slate-200 text-[10px] font-black uppercase text-slate-600 hover:bg-slate-50"
-                >
-                  Abrir
-                </button>
-                {canEdit && (
+                <p className="text-[11px] text-slate-500">
+                  {puntosActivos(r).length} puntos
+                  {r.frecuenciaMinutos ? ` · cada ${r.frecuenciaMinutos} min` : ' · 1 vuelta/turno'}
+                  {r.horaInicio ? ` · inicia ${r.horaInicio}` : ''}
+                  {` · ~${t.duracionEstimadaMinutos} min/vuelta`}
+                </p>
+                <p className="text-[10px] text-slate-400">
+                  {etiquetaDiasRonda(r.diasSemana)} · {etiquetaBandasRonda(r.bandasAplicables)}
+                </p>
+                <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => desactivar(r)}
-                    className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 text-[10px] font-black uppercase hover:bg-rose-50"
+                    onClick={() => loadRonda(r)}
+                    className="flex-1 py-2 rounded-xl border border-slate-200 text-[10px] font-black uppercase text-slate-600 hover:bg-slate-50"
                   >
-                    Baja
+                    Abrir
                   </button>
-                )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => desactivar(r)}
+                      className="px-3 py-2 rounded-xl border border-rose-200 text-rose-600 text-[10px] font-black uppercase hover:bg-rose-50"
+                    >
+                      Baja
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 

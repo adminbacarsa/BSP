@@ -966,6 +966,17 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // Sesiones de track GPS/QR (App/WA/Libro). Escritura solo Admin SDK / callables.
+    match /ronda_sesiones/{docId} {
+      allow read: if tenantAdminRead()
+        || (isPortalGuardia()
+          && claimEmpresaId() != ''
+          && docEmpresaId(resource.data) == claimEmpresaId());
+      allow create: if false;
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
     match /objetivo_consigna_lecturas/{docId} {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null

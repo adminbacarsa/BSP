@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Loader2, MapPin, QrCode, RefreshCw } from 'lucide-react';
+import {
+  Camera,
+  CheckCircle2,
+  Loader2,
+  MapPin,
+  Navigation,
+  QrCode,
+  RefreshCw,
+  Square,
+} from 'lucide-react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import {
@@ -11,7 +20,9 @@ import {
 } from '@/lib/rondas/rondasLogic';
 import type { ObjetivoRonda, PuntoRonda, ValidacionMarcaRonda } from '@/lib/rondas/rondasTypes';
 import { rondasService, type ObjetivoRondaDoc } from '@/services/rondasService';
+import { rondaSesionesService } from '@/services/rondaSesionesService';
 import QrRondaScannerModal from '@/components/objetivo/QrRondaScannerModal';
+import { format } from 'date-fns';
 
 export type MarcaCircuitoPayload = {
   rondaId: string;
@@ -54,11 +65,19 @@ export default function MarcarCircuitoRonda({
   objectiveId,
   onMarcar,
   busy,
+  employeeId,
+  empleadoNombre,
+  shiftId,
+  phone,
 }: {
   empresaId: string;
   objectiveId: string;
   onMarcar: (payload: MarcaCircuitoPayload) => Promise<void> | void;
   busy?: boolean;
+  employeeId?: string;
+  empleadoNombre?: string;
+  shiftId?: string;
+  phone?: string;
 }) {
   const [rondas, setRondas] = useState<ObjetivoRondaDoc[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,6 +89,14 @@ export default function MarcarCircuitoRonda({
   const [scanOpen, setScanOpen] = useState(false);
   const vueltaRef = useRef(nuevoIdPunto());
 
+  const [sesionId, setSesionId] = useState<string | null>(null);
+  const [sesionExpiraMs, setSesionExpiraMs] = useState<number | null>(null);
+  const [sesionHechos, setSesionHechos] = useState<string[]>([]);
+  const [sesionEstado, setSesionEstado] = useState<string>('');
+  const [trackBusy, setTrackBusy] = useState(false);
+  const watchRef = useRef<number | null>(null);
+  const lastTickRef = useRef(0);
+
   useEffect(() => {
     setLoading(true);
     return rondasService.subscribeRondasObjetivo(empresaId, objectiveId, (items) => {
@@ -79,6 +106,14 @@ export default function MarcarCircuitoRonda({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [empresaId, objectiveId]);
+
+  useEffect(() => {
+    return () => {
+      if (watchRef.current != null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchRef.current);
+      }
+    };
+  }, []);
 
   const ronda: ObjetivoRonda | null = useMemo(
     () => rondas.find((r) => r.id === rondaId) || rondas[0] || null,
@@ -99,6 +134,111 @@ export default function MarcarCircuitoRonda({
         { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 },
       );
     });
+
+  const detenerWatch = () => {
+    if (watchRef.current != null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchRef.current);
+      watchRef.current = null;
+    }
+  };
+
+  const enviarTick = async (lat: number, lng: number, sid: string) => {
+    const now = Date.now();
+    if (now - lastTickRef.current < 12_000) return;
+    lastTickRef.current = now;
+    try {
+      const res = await rondaSesionesService.gpsTick({
+        sesionId: sid,
+        lat,
+        lng,
+        canal: 'LIBRO',
+      });
+      setSesionHechos(res.puntosHechos || []);
+      setSesionEstado(res.estado);
+      if (res.nuevasMarcas?.length) {
+        setMsg(`Auto-marca: ${res.nuevasMarcas.map((m) => m.puntoNombre).join(', ')}`);
+      }
+      if (res.vencida || res.estado === 'COMPLETA' || res.estado === 'VENCIDA') {
+        detenerWatch();
+        if (res.estado === 'COMPLETA') setMsg('Circuito completo');
+        if (res.vencida || res.estado === 'VENCIDA') setMsg('Sesión de track vencida');
+      }
+    } catch (e: unknown) {
+      const m = e instanceof Error ? e.message : 'Error al enviar GPS';
+      setMsg(m);
+    }
+  };
+
+  const iniciarTrack = async () => {
+    if (!employeeId) {
+      setMsg('Falta el legajo del guardia para iniciar el track');
+      return;
+    }
+    if (!ronda?.id) {
+      setMsg('Elegí un circuito');
+      return;
+    }
+    setTrackBusy(true);
+    setMsg('');
+    try {
+      const res = await rondaSesionesService.start({
+        empresaId,
+        objectiveId,
+        employeeId,
+        empleadoNombre: empleadoNombre || 'Guardia',
+        rondaId: ronda.id,
+        shiftId,
+        phone,
+        canal: 'LIBRO',
+      });
+      setSesionId(res.sesionId);
+      setSesionExpiraMs(res.expiresAtMs);
+      setSesionHechos(res.puntosHechos || []);
+      setSesionEstado(res.estado || 'ACTIVA');
+      setMsg(
+        res.reused
+          ? 'Retomaste el track activo. GPS del navegador + WA (ubicación en vivo o foto QR).'
+          : 'Track 30 min iniciado. Podés compartir ubicación en vivo por WhatsApp o dejar el GPS del celular acá.',
+      );
+
+      if (!navigator.geolocation) {
+        setMsg((prev) => `${prev} Este navegador no da GPS; usá WA.`);
+        return;
+      }
+      detenerWatch();
+      watchRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          void enviarTick(pos.coords.latitude, pos.coords.longitude, res.sesionId);
+        },
+        () => {
+          setMsg((prev) => (prev.includes('GPS') ? prev : `${prev} · GPS del navegador falló; usá WA.`));
+        },
+        { enableHighAccuracy: true, maximumAge: 10_000, timeout: 20_000 },
+      );
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'No se pudo iniciar el track');
+    } finally {
+      setTrackBusy(false);
+    }
+  };
+
+  const detenerTrack = async () => {
+    setTrackBusy(true);
+    try {
+      detenerWatch();
+      if (sesionId) {
+        await rondaSesionesService.end(sesionId);
+      }
+      setSesionId(null);
+      setSesionExpiraMs(null);
+      setSesionEstado('CANCELADA');
+      setMsg('Track detenido');
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'No se pudo detener');
+    } finally {
+      setTrackBusy(false);
+    }
+  };
 
   const aplicarQr = (raw: string): boolean => {
     const res = resolverPuntoDesdeQr(raw, empresaId, objectiveId, rondas);
@@ -167,6 +307,39 @@ export default function MarcarCircuitoRonda({
         }
         return;
       }
+
+      // Con track activo el callable escribe libro_guardia: no duplicar desde el cliente.
+      if (sesionId) {
+        if (qrPayload) {
+          const sr = await rondaSesionesService.qr({
+            sesionId,
+            qrPayload: String(qrPayload),
+            ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+            canal: 'LIBRO',
+          });
+          setSesionHechos(sr.puntosHechos || []);
+          setSesionEstado(sr.estado);
+          setMsg(sr.ok
+            ? `Track · ${sr.marca?.puntoNombre || puntoActivo.nombre} marcado`
+            : (sr.mensaje || 'No se pudo marcar en el track'));
+          return;
+        }
+        if (coords) {
+          const tr = await rondaSesionesService.gpsTick({
+            sesionId,
+            lat: coords.lat,
+            lng: coords.lng,
+            canal: 'LIBRO',
+          });
+          setSesionHechos(tr.puntosHechos || []);
+          setSesionEstado(tr.estado);
+          setMsg(tr.nuevasMarcas?.length
+            ? `Track · ${tr.nuevasMarcas.map((m) => m.puntoNombre).join(', ')}`
+            : 'GPS enviado; acercate y permanecé en el punto para auto-marca');
+          return;
+        }
+      }
+
       await onMarcar({
         rondaId: rondaActiva.id,
         rondaNombre: rondaActiva.nombre,
@@ -207,7 +380,6 @@ export default function MarcarCircuitoRonda({
     setPuntoId(res.punto.id);
     setQrText(res.payload);
     setMsg(`QR leído · ${res.punto.nombre}`);
-    // Tras escanear, intenta marcar (GPS si el modo lo pide).
     await marcar({
       usarQr: true,
       usarGps: res.punto.modo !== 'qr',
@@ -234,7 +406,8 @@ export default function MarcarCircuitoRonda({
     );
   }
 
-  const disabled = busy || localBusy;
+  const disabled = busy || localBusy || trackBusy;
+  const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
 
   return (
     <div className="rounded-2xl border-2 border-violet-200 bg-violet-50/40 p-3 space-y-3">
@@ -260,22 +433,65 @@ export default function MarcarCircuitoRonda({
         )}
       </div>
 
+      <div className="rounded-2xl border border-indigo-200 bg-white/80 p-3 space-y-2 shadow-sm">
+        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600 flex items-center gap-1.5">
+          <Navigation size={12} /> Track en vivo (~30 min)
+        </p>
+        <p className="text-[11px] text-slate-500 leading-snug">
+          GPS del celular o WhatsApp (ubicación en tiempo real + foto del QR). La geocerca marca sola
+          al permanecer en el punto.
+        </p>
+        {trackActivo ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-2 py-1">
+              Activo
+              {sesionExpiraMs
+                ? ` · hasta ${format(new Date(sesionExpiraMs), 'HH:mm')}`
+                : ''}
+              {sesionHechos.length ? ` · ${sesionHechos.length} pts` : ''}
+            </span>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void detenerTrack()}
+              className="px-3 py-2 rounded-xl border border-rose-200 bg-white text-rose-700 text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50"
+            >
+              <Square size={12} /> Detener
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={disabled || !employeeId}
+            onClick={() => void iniciarTrack()}
+            className="w-full py-3 rounded-2xl bg-indigo-600 text-white text-xs font-black uppercase flex items-center justify-center gap-2 disabled:opacity-50 shadow-md active:scale-[0.99]"
+          >
+            {trackBusy ? <Loader2 size={14} className="animate-spin" /> : <Navigation size={14} />}
+            Iniciar track GPS / WA
+          </button>
+        )}
+      </div>
+
       <div className="space-y-1.5">
         {activos.map((p) => {
           const active = p.id === puntoId;
+          const hecho = sesionHechos.includes(p.id);
           return (
             <button
               key={p.id}
               type="button"
               onClick={() => setPuntoId(p.id)}
               className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition-all active:scale-[0.99] ${
-                active
-                  ? 'border-violet-500 bg-white shadow-sm'
-                  : 'border-transparent bg-white/70 hover:border-violet-200'
+                hecho
+                  ? 'border-emerald-400 bg-emerald-50/80'
+                  : active
+                    ? 'border-violet-500 bg-white shadow-sm'
+                    : 'border-transparent bg-white/70 hover:border-violet-200'
               }`}
             >
               <p className="text-sm font-black text-slate-800">
                 {p.orden}. {p.nombre}
+                {hecho ? ' · ✓' : ''}
               </p>
               <p className="text-[10px] font-bold text-slate-400 mt-0.5">
                 {etiquetaModoPunto(p.modo)}

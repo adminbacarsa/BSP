@@ -1,0 +1,229 @@
+/**
+ * Persistencia de sesiones de ronda + escritura de marcas en libro_guardia.
+ */
+import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
+import type { MarcaSesionRonda, ObjetivoRonda, RondaSesion } from './rondasTypes';
+import { puntosActivos } from './rondasLogic';
+
+export const RONDA_SESIONES = 'ronda_sesiones';
+export const OBJETIVO_RONDAS = 'objetivo_rondas';
+
+export function cleanPuntosRonda(raw: unknown): ObjetivoRonda['puntos'] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((item, idx) => {
+    const p = (item || {}) as Record<string, unknown>;
+    return {
+      id: String(p.id || '').trim(),
+      nombre: String(p.nombre || '').trim() || `Punto ${idx + 1}`,
+      orden: Number(p.orden) || idx + 1,
+      activo: p.activo !== false,
+      modo: (p.modo as ObjetivoRonda['puntos'][0]['modo']) || 'qr_o_gps',
+      lat: p.lat == null || !Number.isFinite(Number(p.lat)) ? null : Number(p.lat),
+      lng: p.lng == null || !Number.isFinite(Number(p.lng)) ? null : Number(p.lng),
+      radioM: Number(p.radioM) > 0 ? Number(p.radioM) : 80,
+      qrToken: String(p.qrToken || '').trim(),
+    };
+  });
+}
+
+export async function cargarRonda(
+  db: FirebaseFirestore.Firestore,
+  rondaId: string,
+): Promise<(ObjetivoRonda & { id: string }) | null> {
+  const snap = await db.collection(OBJETIVO_RONDAS).doc(rondaId).get();
+  if (!snap.exists) return null;
+  const data = snap.data() || {};
+  if (data.activo === false) return null;
+  return {
+    id: snap.id,
+    empresaId: String(data.empresaId || '').trim(),
+    clientId: String(data.clientId || '').trim(),
+    clientName: String(data.clientName || '').trim(),
+    objectiveId: String(data.objectiveId || '').trim(),
+    objectiveName: String(data.objectiveName || '').trim(),
+    nombre: String(data.nombre || 'Ronda').trim(),
+    activo: true,
+    frecuenciaMinutos:
+      data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
+        ? null
+        : Number(data.frecuenciaMinutos),
+    puntos: cleanPuntosRonda(data.puntos),
+  };
+}
+
+export async function buscarSesionActivaPorPhone(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  phoneNorm: string,
+): Promise<(RondaSesion & { id: string }) | null> {
+  const phone = String(phoneNorm || '').trim();
+  if (!empresaId || !phone) return null;
+  const snap = await db
+    .collection(RONDA_SESIONES)
+    .where('empresaId', '==', empresaId)
+    .where('phoneNorm', '==', phone)
+    .where('estado', '==', 'ACTIVA')
+    .limit(5)
+    .get();
+  if (snap.empty) return null;
+  const now = Date.now();
+  let best: (RondaSesion & { id: string }) | null = null;
+  for (const d of snap.docs) {
+    const data = d.data() as RondaSesion;
+    if (Number(data.expiresAtMs || 0) < now) continue;
+    const row = { ...data, id: d.id };
+    if (!best || Number(row.startedAtMs) > Number(best.startedAtMs)) best = row;
+  }
+  return best;
+}
+
+export async function buscarSesionActivaPorEmpleado(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  employeeId: string,
+  objectiveId?: string,
+): Promise<(RondaSesion & { id: string }) | null> {
+  const emp = String(employeeId || '').trim();
+  if (!empresaId || !emp) return null;
+  let q: FirebaseFirestore.Query = db
+    .collection(RONDA_SESIONES)
+    .where('empresaId', '==', empresaId)
+    .where('employeeId', '==', emp)
+    .where('estado', '==', 'ACTIVA');
+  if (objectiveId) {
+    q = q.where('objectiveId', '==', objectiveId);
+  }
+  const snap = await q.limit(5).get();
+  if (snap.empty) return null;
+  const now = Date.now();
+  let best: (RondaSesion & { id: string }) | null = null;
+  for (const d of snap.docs) {
+    const data = d.data() as RondaSesion;
+    if (Number(data.expiresAtMs || 0) < now) continue;
+    const row = { ...data, id: d.id };
+    if (!best || Number(row.startedAtMs) > Number(best.startedAtMs)) best = row;
+  }
+  return best;
+}
+
+export function sesionToFirestorePatch(sesion: RondaSesion): Record<string, unknown> {
+  return {
+    estado: sesion.estado,
+    lastGpsAtMs: sesion.lastGpsAtMs ?? null,
+    lastLat: sesion.lastLat ?? null,
+    lastLng: sesion.lastLng ?? null,
+    puntosHechos: sesion.puntosHechos || [],
+    marcas: sesion.marcas || [],
+    dwellByPunto: sesion.dwellByPunto || {},
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+}
+
+export async function persistirSesionYMarcas(
+  db: FirebaseFirestore.Firestore,
+  sesionId: string,
+  sesion: RondaSesion,
+  nuevasMarcas: MarcaSesionRonda[],
+): Promise<void> {
+  const batch = db.batch();
+  const ref = db.collection(RONDA_SESIONES).doc(sesionId);
+  batch.update(ref, sesionToFirestorePatch(sesion));
+
+  for (const marca of nuevasMarcas) {
+    const libroRef = db.collection('libro_guardia').doc();
+    batch.set(libroRef, {
+      type: 'ronda',
+      etiqueta: 'RONDA',
+      gravedad: 'BAJA',
+      text: `Ronda · ${marca.puntoNombre} (${marca.origen || marca.canal}) · ${marca.validacion}`,
+      empresaId: sesion.empresaId,
+      objectiveId: sesion.objectiveId,
+      clientId: sesion.clientId || '',
+      clientName: sesion.clientName || '',
+      objetivoNombre: sesion.objectiveName || '',
+      shiftId: sesion.shiftId || '',
+      employeeId: sesion.employeeId || '',
+      empleadoNombre: sesion.empleadoNombre || '',
+      origen: sesion.canalInicio === 'WA' ? 'WA_RONDA' : 'RONDA_SESION',
+      rondaId: sesion.rondaId,
+      rondaNombre: sesion.rondaNombre,
+      puntoRondaId: marca.puntoId,
+      puntoRondaNombre: marca.puntoNombre,
+      rondaSesionId: sesionId,
+      rondaVueltaId: sesionId,
+      validacion: marca.validacion,
+      canal: marca.canal,
+      ...(marca.distanciaM != null ? { distanciaM: marca.distanciaM } : {}),
+      ...(marca.lat != null && marca.lng != null ? { lat: marca.lat, lng: marca.lng } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+      createdAtMs: marca.atMs,
+    });
+  }
+
+  await batch.commit();
+}
+
+export async function crearSesionDoc(
+  db: FirebaseFirestore.Firestore,
+  draft: Omit<RondaSesion, 'id'>,
+): Promise<string> {
+  const ref = await db.collection(RONDA_SESIONES).add({
+    ...draft,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function resolverPhoneEmpleado(
+  db: FirebaseFirestore.Firestore,
+  employeeId: string,
+): Promise<string> {
+  const id = String(employeeId || '').trim();
+  if (!id) return '';
+  const snap = await db.collection('empleados').doc(id).get();
+  if (!snap.exists) return '';
+  const data = snap.data() || {};
+  const raw = data.phone || data.telefono || data.celular || '';
+  return String(raw || '').replace(/\D/g, '').replace(/^549/, '').replace(/^0+/, '');
+}
+
+export async function rondaDefaultDelObjetivo(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  objectiveId: string,
+): Promise<(ObjetivoRonda & { id: string }) | null> {
+  const snap = await db
+    .collection(OBJETIVO_RONDAS)
+    .where('empresaId', '==', empresaId)
+    .where('objectiveId', '==', objectiveId)
+    .where('activo', '==', true)
+    .limit(5)
+    .get();
+  if (snap.empty) return null;
+  let best: (ObjetivoRonda & { id: string }) | null = null;
+  for (const d of snap.docs) {
+    const data = d.data();
+    const row: ObjetivoRonda & { id: string } = {
+      id: d.id,
+      empresaId: String(data.empresaId || '').trim(),
+      clientId: String(data.clientId || '').trim(),
+      clientName: String(data.clientName || '').trim(),
+      objectiveId: String(data.objectiveId || '').trim(),
+      objectiveName: String(data.objectiveName || '').trim(),
+      nombre: String(data.nombre || 'Ronda').trim(),
+      activo: true,
+      frecuenciaMinutos:
+        data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
+          ? null
+          : Number(data.frecuenciaMinutos),
+      puntos: cleanPuntosRonda(data.puntos),
+    };
+    if (!puntosActivos(row).length) continue;
+    if (!best) best = row;
+  }
+  return best;
+}
+
+export { admin };

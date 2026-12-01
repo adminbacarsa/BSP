@@ -1,0 +1,780 @@
+import type {
+  BandaRonda,
+  DiaSemanaRonda,
+  EstadoCumplimientoRonda,
+  MarcaRondaLite,
+  ModoPuntoRonda,
+  ObjetivoRonda,
+  PuntoRonda,
+  ResumenCumplimientoRonda,
+  ResumenTiemposRonda,
+  TramoRonda,
+  ValidacionMarcaRonda,
+} from './rondasTypes';
+
+export const RADIO_PUNTO_DEFAULT_M = 80;
+export const QR_RONDA_PREFIX = 'COSP-RONDA';
+/** Velocidad a pie para estimar tramos GPS → minutos. */
+export const VELOCIDAD_CAMINATA_KMH = 4;
+export const MARGEN_ALERTA_DEFAULT_MIN = 5;
+export const MINUTOS_EN_PUNTO_DEFAULT = 1;
+export const MINUTOS_TRAMO_DEFAULT = 3;
+
+export const DIAS_SEMANA_RONDA: Array<{ id: DiaSemanaRonda; label: string; corto: string }> = [
+  { id: 1, label: 'Lunes', corto: 'Lun' },
+  { id: 2, label: 'Martes', corto: 'Mar' },
+  { id: 3, label: 'Miércoles', corto: 'Mié' },
+  { id: 4, label: 'Jueves', corto: 'Jue' },
+  { id: 5, label: 'Viernes', corto: 'Vie' },
+  { id: 6, label: 'Sábado', corto: 'Sáb' },
+  { id: 7, label: 'Domingo', corto: 'Dom' },
+];
+
+export const BANDAS_RONDA: Array<{ id: BandaRonda; label: string }> = [
+  { id: 'M', label: 'Mañana (M)' },
+  { id: 'T', label: 'Tarde (T)' },
+  { id: 'N', label: 'Noche (N)' },
+  { id: 'D12', label: 'Día 12 h' },
+  { id: 'N12', label: 'Noche 12 h' },
+  { id: 'RET', label: 'Retén' },
+];
+
+export function nuevoIdPunto(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function nuevoQrToken(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 10; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function puntosActivos(ronda: Pick<ObjetivoRonda, 'puntos'> | null | undefined): PuntoRonda[] {
+  const list = Array.isArray(ronda?.puntos) ? ronda!.puntos : [];
+  return list
+    .filter((p) => p && p.activo !== false)
+    .slice()
+    .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre, 'es'));
+}
+
+export function etiquetaModoPunto(modo: ModoPuntoRonda): string {
+  switch (modo) {
+    case 'qr':
+      return 'Solo QR';
+    case 'gps':
+      return 'Solo GPS';
+    case 'qr_y_gps':
+      return 'QR y GPS';
+    case 'qr_o_gps':
+    default:
+      return 'QR o GPS';
+  }
+}
+
+export function payloadQrPunto(input: {
+  empresaId: string;
+  objectiveId: string;
+  puntoId: string;
+  qrToken: string;
+}): string {
+  const empresaId = String(input.empresaId || '').trim();
+  const objectiveId = String(input.objectiveId || '').trim();
+  const puntoId = String(input.puntoId || '').trim();
+  const qrToken = String(input.qrToken || '').trim();
+  if (!empresaId || !objectiveId || !puntoId || !qrToken) {
+    throw new Error('Falta empresa, objetivo, punto o token para el QR');
+  }
+  return [QR_RONDA_PREFIX, 'v1', empresaId, objectiveId, puntoId, qrToken].join('|');
+}
+
+export function parsePayloadQrPunto(raw: string): {
+  empresaId: string;
+  objectiveId: string;
+  puntoId: string;
+  qrToken: string;
+} | null {
+  const parts = String(raw || '').trim().split('|');
+  if (parts.length !== 6) return null;
+  if (parts[0] !== QR_RONDA_PREFIX || parts[1] !== 'v1') return null;
+  const [, , empresaId, objectiveId, puntoId, qrToken] = parts;
+  if (!empresaId || !objectiveId || !puntoId || !qrToken) return null;
+  return { empresaId, objectiveId, puntoId, qrToken };
+}
+
+/**
+ * Acepta pegados tipo Maps / GPS:
+ * `-31.44, -64.35` · `-31.44,-64.35` · `(-31.44; -64.35)` · `-31.44 -64.35`
+ */
+export function parseCoordenadasPegadas(
+  raw: string,
+): { lat: number; lng: number } | null {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  const cleaned = text
+    .replace(/[()\[\]]/g, ' ')
+    .replace(/;/g, ',')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // "lat, lng" o "lat lng"
+  const m = cleaned.match(
+    /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/,
+  );
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export function formatearCoordenadas(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): string {
+  if (lat == null || lng == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+    return '';
+  }
+  return `${Number(lat)}, ${Number(lng)}`;
+}
+
+export function distanciaMetros(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function puntoEnRadio(
+  punto: Pick<PuntoRonda, 'lat' | 'lng' | 'radioM'>,
+  coords: { lat: number; lng: number } | null | undefined,
+): { ok: boolean; distanciaM: number | null } {
+  const lat = Number(punto.lat);
+  const lng = Number(punto.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+    return { ok: true, distanciaM: null };
+  }
+  if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
+    return { ok: false, distanciaM: null };
+  }
+  const distanciaM = distanciaMetros(coords.lat, coords.lng, lat, lng);
+  const radio = Number(punto.radioM) > 0 ? Number(punto.radioM) : RADIO_PUNTO_DEFAULT_M;
+  return { ok: distanciaM <= radio, distanciaM: Math.round(distanciaM) };
+}
+
+/**
+ * Cumplimiento de una ronda en una ventana (frecuencia o turno).
+ * Marcas sin puntoRondaId no cuentan como punto del circuito.
+ */
+export function resumenCumplimientoRonda(input: {
+  ronda: ObjetivoRonda | null | undefined;
+  marcas: readonly MarcaRondaLite[];
+  nowMs: number;
+}): ResumenCumplimientoRonda {
+  const ronda = input.ronda;
+  if (!ronda || ronda.activo === false) {
+    return {
+      estado: 'SIN_RONDA',
+      puntosActivos: 0,
+      puntosHechos: 0,
+      faltan: [],
+      ultimaMarcaMs: null,
+      ventanaMs: null,
+    };
+  }
+
+  const activos = puntosActivos(ronda);
+  if (!activos.length) {
+    return {
+      estado: 'SIN_PUNTOS',
+      puntosActivos: 0,
+      puntosHechos: 0,
+      faltan: [],
+      ultimaMarcaMs: null,
+      ventanaMs: null,
+    };
+  }
+
+  const freqMin = ronda.frecuenciaMinutos;
+  const ventanaMs =
+    freqMin != null && Number(freqMin) > 0 ? Number(freqMin) * 60_000 : null;
+  const desdeMs = ventanaMs != null ? input.nowMs - ventanaMs : 0;
+
+  const marcasRonda = input.marcas.filter((m) => {
+    if (m.objectiveId !== ronda.objectiveId) return false;
+    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) return false;
+    if (!m.puntoRondaId) return false;
+    if (m.createdAtMs < desdeMs) return false;
+    return true;
+  });
+
+  const hechos = new Set<string>();
+  let ultimaMarcaMs: number | null = null;
+  for (const m of marcasRonda) {
+    const id = String(m.puntoRondaId || '').trim();
+    if (!id) continue;
+    if (!activos.some((p) => p.id === id)) continue;
+    hechos.add(id);
+    if (ultimaMarcaMs == null || m.createdAtMs > ultimaMarcaMs) ultimaMarcaMs = m.createdAtMs;
+  }
+
+  const faltan = activos.filter((p) => !hechos.has(p.id)).map((p) => p.nombre);
+  const puntosHechos = hechos.size;
+  const puntosActivosN = activos.length;
+
+  let estado: EstadoCumplimientoRonda;
+  if (puntosHechos === 0) {
+    estado = 'PENDIENTE';
+    if (ventanaMs != null && ultimaMarcaMs == null) {
+      // sin marcas en la ventana: si la ronda exige frecuencia, sigue pendiente
+      estado = 'PENDIENTE';
+    }
+  } else if (puntosHechos >= puntosActivosN) {
+    estado = 'AL_DIA';
+  } else if (ventanaMs != null && ultimaMarcaMs != null && input.nowMs - ultimaMarcaMs > ventanaMs) {
+    estado = 'ATRASADA';
+  } else if (puntosHechos > 0 && faltan.length > 0) {
+    estado = 'EN_CURSO';
+  } else {
+    estado = 'INCOMPLETA';
+  }
+
+  // Si hay frecuencia y nunca se completó y ya pasó más de una ventana desde… no tenemos
+  // “inicio de turno” acá: ATRASADA solo cuando hubo marcas viejas fuera de completa.
+  if (
+    ventanaMs != null &&
+    puntosHechos > 0 &&
+    puntosHechos < puntosActivosN &&
+    ultimaMarcaMs != null &&
+    input.nowMs - ultimaMarcaMs > ventanaMs
+  ) {
+    estado = 'ATRASADA';
+  }
+
+  return {
+    estado,
+    puntosActivos: puntosActivosN,
+    puntosHechos,
+    faltan,
+    ultimaMarcaMs,
+    ventanaMs,
+  };
+}
+
+export function etiquetaEstadoCumplimiento(estado: EstadoCumplimientoRonda): string {
+  switch (estado) {
+    case 'SIN_RONDA':
+      return 'Sin ronda';
+    case 'SIN_PUNTOS':
+      return 'Sin puntos';
+    case 'PENDIENTE':
+      return 'Pendiente';
+    case 'EN_CURSO':
+      return 'En curso';
+    case 'AL_DIA':
+      return 'Al día';
+    case 'INCOMPLETA':
+      return 'Incompleta';
+    case 'ATRASADA':
+      return 'Atrasada';
+    default:
+      return estado;
+  }
+}
+
+export function tonoEstadoCumplimiento(
+  estado: EstadoCumplimientoRonda,
+): 'slate' | 'amber' | 'emerald' | 'rose' | 'indigo' {
+  switch (estado) {
+    case 'AL_DIA':
+      return 'emerald';
+    case 'EN_CURSO':
+      return 'indigo';
+    case 'PENDIENTE':
+    case 'SIN_PUNTOS':
+      return 'amber';
+    case 'ATRASADA':
+    case 'INCOMPLETA':
+      return 'rose';
+    default:
+      return 'slate';
+  }
+}
+
+export function crearPuntoRondaDraft(
+  partial?: Partial<PuntoRonda> & { nombre?: string },
+  orden = 1,
+): PuntoRonda {
+  return {
+    id: partial?.id || nuevoIdPunto(),
+    nombre: String(partial?.nombre || `Punto ${orden}`).trim() || `Punto ${orden}`,
+    orden: partial?.orden ?? orden,
+    activo: partial?.activo !== false,
+    modo: partial?.modo || 'qr_o_gps',
+    lat: partial?.lat ?? null,
+    lng: partial?.lng ?? null,
+    radioM: partial?.radioM && partial.radioM > 0 ? partial.radioM : RADIO_PUNTO_DEFAULT_M,
+    qrToken: partial?.qrToken || nuevoQrToken(),
+    minutosHastaSiguiente:
+      partial?.minutosHastaSiguiente == null || !Number.isFinite(Number(partial.minutosHastaSiguiente))
+        ? null
+        : Math.max(0, Math.round(Number(partial.minutosHastaSiguiente))),
+    minutosEnPunto:
+      partial?.minutosEnPunto == null || !Number.isFinite(Number(partial.minutosEnPunto))
+        ? null
+        : Math.max(0, Math.round(Number(partial.minutosEnPunto))),
+  };
+}
+
+export function parseHoraHhMm(raw: string | null | undefined): { h: number; m: number } | null {
+  const t = String(raw || '').trim();
+  const match = t.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  return { h: Number(match[1]), m: Number(match[2]) };
+}
+
+export function normalizarDiasSemana(raw: unknown): DiaSemanaRonda[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DiaSemanaRonda[] = [];
+  for (const v of raw) {
+    const n = Number(v);
+    if (n >= 1 && n <= 7 && !out.includes(n as DiaSemanaRonda)) out.push(n as DiaSemanaRonda);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+export function normalizarBandas(raw: unknown): BandaRonda[] {
+  const allowed = new Set(BANDAS_RONDA.map((b) => b.id));
+  if (!Array.isArray(raw)) return [];
+  const out: BandaRonda[] = [];
+  for (const v of raw) {
+    const id = String(v || '').trim().toUpperCase() as BandaRonda;
+    if (allowed.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+export function etiquetaDiasRonda(dias: DiaSemanaRonda[] | null | undefined): string {
+  const list = normalizarDiasSemana(dias || []);
+  if (!list.length) return 'Todos los días';
+  if (list.length === 7) return 'Todos los días';
+  return list
+    .map((d) => DIAS_SEMANA_RONDA.find((x) => x.id === d)?.corto || String(d))
+    .join('·');
+}
+
+export function etiquetaBandasRonda(bandas: BandaRonda[] | null | undefined): string {
+  const list = normalizarBandas(bandas || []);
+  if (!list.length) return 'Todas las bandas';
+  return list.join(' · ');
+}
+
+/** Minutos caminando entre dos coords (ceil, mín. 1 si hay distancia). */
+export function minutosCaminandoEntre(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+  velocidadKmh = VELOCIDAD_CAMINATA_KMH,
+): { minutos: number; metros: number } {
+  const metros = distanciaMetros(a.lat, a.lng, b.lat, b.lng);
+  const kmh = velocidadKmh > 0 ? velocidadKmh : VELOCIDAD_CAMINATA_KMH;
+  const minutos = metros <= 0 ? 0 : Math.max(1, Math.ceil((metros / 1000 / kmh) * 60));
+  return { minutos, metros: Math.round(metros) };
+}
+
+function coordsPunto(p: Pick<PuntoRonda, 'lat' | 'lng'>): { lat: number; lng: number } | null {
+  const lat = Number(p.lat);
+  const lng = Number(p.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  return { lat, lng };
+}
+
+/**
+ * Arma tramos del circuito (incluye cierre último→primero) y la duración total.
+ * Prioridad del tramo: minutosHastaSiguiente manual → estimación GPS → default.
+ */
+export function resumenTiemposRonda(
+  ronda: Pick<ObjetivoRonda, 'puntos' | 'margenAlertaMinutos' | 'duracionEstimadaMinutos'> | null | undefined,
+): ResumenTiemposRonda {
+  const activos = puntosActivos(ronda);
+  const margen =
+    ronda?.margenAlertaMinutos != null && Number(ronda.margenAlertaMinutos) >= 0
+      ? Number(ronda.margenAlertaMinutos)
+      : MARGEN_ALERTA_DEFAULT_MIN;
+
+  if (activos.length === 0) {
+    return {
+      tramos: [],
+      minutosEnPuntos: 0,
+      minutosDesplazamiento: 0,
+      duracionEstimadaMinutos: 0,
+      umbralAlertaVueltaMinutos: margen,
+    };
+  }
+
+  const tramos: TramoRonda[] = [];
+  let minutosEnPuntos = 0;
+  let minutosDesplazamiento = 0;
+
+  for (let i = 0; i < activos.length; i++) {
+    const desde = activos[i];
+    const hasta = activos[(i + 1) % activos.length];
+    const enPunto =
+      desde.minutosEnPunto != null && Number.isFinite(Number(desde.minutosEnPunto))
+        ? Math.max(0, Math.round(Number(desde.minutosEnPunto)))
+        : MINUTOS_EN_PUNTO_DEFAULT;
+    minutosEnPuntos += enPunto;
+
+    // Con un solo punto no hay tramo de circuito (solo permanencia).
+    if (activos.length === 1) continue;
+
+    let minutos: number;
+    let metros: number | null = null;
+    let fuente: TramoRonda['fuente'];
+
+    if (
+      desde.minutosHastaSiguiente != null
+      && Number.isFinite(Number(desde.minutosHastaSiguiente))
+      && Number(desde.minutosHastaSiguiente) >= 0
+    ) {
+      minutos = Math.round(Number(desde.minutosHastaSiguiente));
+      fuente = 'manual';
+      const a = coordsPunto(desde);
+      const b = coordsPunto(hasta);
+      if (a && b) metros = Math.round(distanciaMetros(a.lat, a.lng, b.lat, b.lng));
+    } else {
+      const a = coordsPunto(desde);
+      const b = coordsPunto(hasta);
+      if (a && b) {
+        const est = minutosCaminandoEntre(a, b);
+        minutos = est.minutos;
+        metros = est.metros;
+        fuente = 'gps_estimado';
+      } else {
+        minutos = MINUTOS_TRAMO_DEFAULT;
+        fuente = 'default';
+      }
+    }
+
+    minutosDesplazamiento += minutos;
+    tramos.push({
+      desdePuntoId: desde.id,
+      desdeNombre: desde.nombre,
+      hastaPuntoId: hasta.id,
+      hastaNombre: hasta.nombre,
+      minutos,
+      metros,
+      fuente,
+    });
+  }
+
+  const calculada = minutosEnPuntos + minutosDesplazamiento;
+  const override =
+    ronda?.duracionEstimadaMinutos != null
+    && Number.isFinite(Number(ronda.duracionEstimadaMinutos))
+    && Number(ronda.duracionEstimadaMinutos) > 0
+      ? Math.round(Number(ronda.duracionEstimadaMinutos))
+      : null;
+  const duracionEstimadaMinutos = override ?? calculada;
+
+  return {
+    tramos,
+    minutosEnPuntos,
+    minutosDesplazamiento,
+    duracionEstimadaMinutos,
+    umbralAlertaVueltaMinutos: duracionEstimadaMinutos + margen,
+  };
+}
+
+/** Sugiere minutosHastaSiguiente por GPS (no pisa valores manuales si keepManual). */
+export function sugerirTiemposDesdeGps(
+  puntos: PuntoRonda[],
+  opts?: { keepManual?: boolean; velocidadKmh?: number },
+): PuntoRonda[] {
+  const keepManual = opts?.keepManual !== false;
+  const activos = puntosActivos({ puntos });
+  if (activos.length < 2) return puntos.map((p) => ({ ...p }));
+
+  const sugeridos = new Map<string, number>();
+  for (let i = 0; i < activos.length; i++) {
+    const desde = activos[i];
+    const hasta = activos[(i + 1) % activos.length];
+    if (
+      keepManual
+      && desde.minutosHastaSiguiente != null
+      && Number.isFinite(Number(desde.minutosHastaSiguiente))
+    ) {
+      continue;
+    }
+    const a = coordsPunto(desde);
+    const b = coordsPunto(hasta);
+    if (!a || !b) continue;
+    sugeridos.set(desde.id, minutosCaminandoEntre(a, b, opts?.velocidadKmh).minutos);
+  }
+
+  return puntos.map((p) => {
+    if (!sugeridos.has(p.id)) return { ...p };
+    return { ...p, minutosHastaSiguiente: sugeridos.get(p.id)! };
+  });
+}
+
+/**
+ * Umbral (min) para alertar demora saliendo de un punto hacia el siguiente.
+ * Usa el tramo calculado + margen de la ronda.
+ */
+export function umbralAlertaTramoMin(
+  ronda: Pick<ObjetivoRonda, 'puntos' | 'margenAlertaMinutos'> | null | undefined,
+  puntoId: string,
+): number | null {
+  const tiempos = resumenTiemposRonda(ronda);
+  const tramo = tiempos.tramos.find((t) => t.desdePuntoId === puntoId);
+  if (!tramo) return null;
+  const margen =
+    ronda?.margenAlertaMinutos != null && Number(ronda.margenAlertaMinutos) >= 0
+      ? Number(ronda.margenAlertaMinutos)
+      : MARGEN_ALERTA_DEFAULT_MIN;
+  return tramo.minutos + margen;
+}
+
+export type AlertaDemoraRonda = {
+  tipo: 'TRAMO' | 'VUELTA';
+  puntoDesdeId?: string;
+  puntoDesdeNombre?: string;
+  puntoHastaId?: string;
+  puntoHastaNombre?: string;
+  mensaje: string;
+  umbralMin: number;
+  demoraMin: number;
+};
+
+/**
+ * Detecta demora entre puntos (tramo) o vuelta incompleta fuera de frecuencia/umbral.
+ */
+export function evaluarDemoraRonda(input: {
+  ronda: ObjetivoRonda | null | undefined;
+  marcas: readonly MarcaRondaLite[];
+  nowMs: number;
+}): AlertaDemoraRonda | null {
+  const ronda = input.ronda;
+  if (!ronda || ronda.activo === false) return null;
+  const activos = puntosActivos(ronda);
+  if (activos.length < 1) return null;
+
+  const tiempos = resumenTiemposRonda(ronda);
+  const freqMin = ronda.frecuenciaMinutos;
+  const ventanaMs =
+    freqMin != null && Number(freqMin) > 0
+      ? Number(freqMin) * 60_000
+      : tiempos.umbralAlertaVueltaMinutos * 60_000;
+  const desdeMs = input.nowMs - Math.max(ventanaMs, 60_000);
+
+  const ultimaPorPunto = new Map<string, number>();
+  let ultimaMarcaMs: number | null = null;
+  for (const m of input.marcas) {
+    if (m.objectiveId !== ronda.objectiveId) continue;
+    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
+    const pid = String(m.puntoRondaId || '').trim();
+    if (!pid || m.createdAtMs < desdeMs) continue;
+    if (!activos.some((p) => p.id === pid)) continue;
+    const prev = ultimaPorPunto.get(pid) || 0;
+    if (m.createdAtMs > prev) ultimaPorPunto.set(pid, m.createdAtMs);
+    if (ultimaMarcaMs == null || m.createdAtMs > ultimaMarcaMs) ultimaMarcaMs = m.createdAtMs;
+  }
+
+  const hechos = new Set(ultimaPorPunto.keys());
+  if (hechos.size >= activos.length) return null;
+
+  // Demora de tramo: último punto hecho → siguiente pendiente
+  let ultimoHechoIdx = -1;
+  for (let i = 0; i < activos.length; i++) {
+    if (hechos.has(activos[i].id)) ultimoHechoIdx = i;
+  }
+  if (ultimoHechoIdx >= 0 && ultimoHechoIdx < activos.length - 1) {
+    const desde = activos[ultimoHechoIdx];
+    const hasta = activos[ultimoHechoIdx + 1];
+    if (!hechos.has(hasta.id)) {
+      const at = ultimaPorPunto.get(desde.id);
+      const umbral = umbralAlertaTramoMin(ronda, desde.id);
+      if (at != null && umbral != null) {
+        const demoraMin = Math.floor((input.nowMs - at) / 60_000);
+        if (demoraMin > umbral) {
+          return {
+            tipo: 'TRAMO',
+            puntoDesdeId: desde.id,
+            puntoDesdeNombre: desde.nombre,
+            puntoHastaId: hasta.id,
+            puntoHastaNombre: hasta.nombre,
+            mensaje: `Demora ${desde.nombre} → ${hasta.nombre}: ${demoraMin} min (umbral ${umbral})`,
+            umbralMin: umbral,
+            demoraMin,
+          };
+        }
+      }
+    }
+  }
+
+  // Vuelta incompleta fuera de frecuencia / umbral de vuelta
+  if (ultimaMarcaMs != null && hechos.size > 0 && hechos.size < activos.length) {
+    const umbralVuelta =
+      freqMin != null && Number(freqMin) > 0
+        ? Number(freqMin)
+        : tiempos.umbralAlertaVueltaMinutos;
+    const demoraMin = Math.floor((input.nowMs - ultimaMarcaMs) / 60_000);
+    if (demoraMin > umbralVuelta) {
+      return {
+        tipo: 'VUELTA',
+        mensaje: `Vuelta incompleta hace ${demoraMin} min (umbral ${umbralVuelta})`,
+        umbralMin: umbralVuelta,
+        demoraMin,
+      };
+    }
+  }
+
+  return null;
+}
+
+export type ResultadoValidacionMarca = {
+  ok: boolean;
+  validacion: ValidacionMarcaRonda;
+  distanciaM: number | null;
+  mensaje?: string;
+  qrOk: boolean;
+  gpsOk: boolean;
+};
+
+/**
+ * Valida una marcación según el modo del punto.
+ * Política flexible: si el modo exige GPS y está fuera de radio, ok=false.
+ * Si el modo es qr_o_gps, alcanza con uno de los dos.
+ */
+export function validarMarcaPunto(input: {
+  punto: PuntoRonda;
+  empresaId: string;
+  objectiveId: string;
+  qrPayload?: string | null;
+  coords?: { lat: number; lng: number } | null;
+}): ResultadoValidacionMarca {
+  const punto = input.punto;
+  const modo = punto.modo || 'qr_o_gps';
+  let qrOk = false;
+  if (input.qrPayload) {
+    const parsed = parsePayloadQrPunto(input.qrPayload);
+    qrOk = !!(
+      parsed
+      && parsed.empresaId === String(input.empresaId || '').trim()
+      && parsed.objectiveId === String(input.objectiveId || '').trim()
+      && parsed.puntoId === punto.id
+      && parsed.qrToken === punto.qrToken
+    );
+  }
+
+  const geo = puntoEnRadio(punto, input.coords);
+  const gpsOk = !!input.coords && geo.ok === true;
+  const distanciaM = geo.distanciaM;
+
+  if (modo === 'qr') {
+    if (qrOk) return { ok: true, validacion: 'OK', distanciaM, qrOk, gpsOk };
+    return {
+      ok: false,
+      validacion: input.qrPayload ? 'QR_INVALIDO' : 'QR_INVALIDO',
+      distanciaM,
+      mensaje: input.qrPayload ? 'El QR no corresponde a este punto' : 'Escaneá el QR del punto',
+      qrOk,
+      gpsOk,
+    };
+  }
+
+  if (modo === 'gps') {
+    if (!input.coords) {
+      return {
+        ok: false,
+        validacion: 'SIN_GPS',
+        distanciaM: null,
+        mensaje: 'No se pudo obtener la ubicación',
+        qrOk,
+        gpsOk: false,
+      };
+    }
+    if (!gpsOk) {
+      return {
+        ok: false,
+        validacion: 'FUERA_RADIO',
+        distanciaM,
+        mensaje: `Estás a más de ${punto.radioM || RADIO_PUNTO_DEFAULT_M} m del punto${distanciaM != null ? ` (${distanciaM} m)` : ''}`,
+        qrOk,
+        gpsOk: false,
+      };
+    }
+    return { ok: true, validacion: 'OK', distanciaM, qrOk, gpsOk: true };
+  }
+
+  if (modo === 'qr_y_gps') {
+    if (!qrOk) {
+      return {
+        ok: false,
+        validacion: 'QR_INVALIDO',
+        distanciaM,
+        mensaje: input.qrPayload ? 'El QR no corresponde a este punto' : 'Escaneá el QR y confirmá GPS',
+        qrOk,
+        gpsOk,
+      };
+    }
+    if (!input.coords) {
+      return {
+        ok: false,
+        validacion: 'SIN_GPS',
+        distanciaM: null,
+        mensaje: 'Falta la ubicación GPS',
+        qrOk,
+        gpsOk: false,
+      };
+    }
+    if (!gpsOk) {
+      return {
+        ok: false,
+        validacion: 'FUERA_RADIO',
+        distanciaM,
+        mensaje: `QR ok, pero estás fuera del radio${distanciaM != null ? ` (${distanciaM} m)` : ''}`,
+        qrOk,
+        gpsOk: false,
+      };
+    }
+    return { ok: true, validacion: 'OK', distanciaM, qrOk: true, gpsOk: true };
+  }
+
+  // qr_o_gps
+  if (qrOk && gpsOk) return { ok: true, validacion: 'OK', distanciaM, qrOk, gpsOk };
+  if (qrOk) return { ok: true, validacion: 'SOLO_QR', distanciaM, qrOk, gpsOk };
+  if (gpsOk) return { ok: true, validacion: 'SOLO_GPS', distanciaM, qrOk, gpsOk: true };
+  if (input.coords && !gpsOk) {
+    return {
+      ok: false,
+      validacion: 'FUERA_RADIO',
+      distanciaM,
+      mensaje: `Fuera de radio${distanciaM != null ? ` (${distanciaM} m)` : ''}. Escaneá el QR o acercate.`,
+      qrOk,
+      gpsOk: false,
+    };
+  }
+  return {
+    ok: false,
+    validacion: 'SIN_GPS',
+    distanciaM: null,
+    mensaje: 'Escaneá el QR o tomá GPS en el punto',
+    qrOk: false,
+    gpsOk: false,
+  };
+}
