@@ -14,4 +14,5 @@ export const appRoutes = {
   misNovedades: '/mis-novedades' as Href,
   credencial: '/credencial' as Href,
   contratos: '/contratos' as Href,
+  rondas: '/rondas' as Href,
 } as const;

@@ -24,6 +24,11 @@ export const PORTAL_CALLABLES = {
   /** Acuse de recibo del contrato (§3.3). Pendiente en el servidor. */
   acusarReciboContrato: 'acusarReciboContrato',
   acusarRetencion: 'acusarRetencion',
+  /** Track de ronda GPS/QR (App / Libro / WA). */
+  rondaSesionStart: 'rondaSesionStart',
+  rondaSesionGpsTick: 'rondaSesionGpsTick',
+  rondaSesionQr: 'rondaSesionQr',
+  rondaSesionEnd: 'rondaSesionEnd',
 } as const;
 
 export type PortalCallableName = (typeof PORTAL_CALLABLES)[keyof typeof PORTAL_CALLABLES];

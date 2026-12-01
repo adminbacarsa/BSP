@@ -120,6 +120,14 @@ function MasScreenContent() {
           <CommandButton label="Ver credencial" onPress={() => router.push('/credencial')} />
         </CommandCard>
 
+        <CommandCard title="Rondas">
+          <Text style={[styles.cardSub, { color: palette.onSurfaceMuted }]}>
+            Iniciá el circuito del objetivo de tu turno. El GPS marca solo; si el punto pide QR,
+            pegá el texto del código.
+          </Text>
+          <CommandButton label="Abrir rondas" onPress={() => router.push('/rondas')} />
+        </CommandCard>
+
         {isEventual ? (
           <CommandCard title="Mis contratos">
             <Text style={[styles.cardSub, { color: palette.onSurfaceMuted }]}>

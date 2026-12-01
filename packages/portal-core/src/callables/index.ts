@@ -112,6 +112,62 @@ export function createPortalCallables(functions: Functions) {
       { shiftId: string; asEmployeeId?: string },
       { ok?: boolean; already?: boolean; retencionAcuseAtMs?: number; preview?: boolean }
     >(functions, PORTAL_CALLABLES.acusarRetencion),
+    rondaSesionStart: httpsCallable<
+      {
+        empresaId: string;
+        objectiveId: string;
+        employeeId: string;
+        empleadoNombre: string;
+        rondaId?: string;
+        shiftId?: string;
+        phone?: string;
+        canal?: 'APP' | 'WA' | 'LIBRO';
+        duracionMs?: number;
+      },
+      {
+        ok: boolean;
+        reused?: boolean;
+        sesionId: string;
+        expiresAtMs: number;
+        puntosHechos: string[];
+        estado: string;
+        phoneNorm?: string | null;
+        rondaId?: string;
+        rondaNombre?: string;
+      }
+    >(functions, PORTAL_CALLABLES.rondaSesionStart),
+    rondaSesionGpsTick: httpsCallable<
+      { sesionId: string; lat: number; lng: number; canal?: 'APP' | 'WA' | 'LIBRO' },
+      {
+        ok: boolean;
+        estado: string;
+        vencida: boolean;
+        puntosHechos: string[];
+        nuevasMarcas: Array<{ puntoId: string; puntoNombre: string; validacion: string }>;
+        expiresAtMs: number;
+      }
+    >(functions, PORTAL_CALLABLES.rondaSesionGpsTick),
+    rondaSesionQr: httpsCallable<
+      {
+        sesionId: string;
+        qrPayload: string;
+        lat?: number;
+        lng?: number;
+        canal?: 'APP' | 'WA' | 'LIBRO';
+      },
+      {
+        ok: boolean;
+        estado: string;
+        validacion: string;
+        mensaje: string | null;
+        marca: { puntoId: string; puntoNombre: string } | null;
+        puntosHechos: string[];
+      }
+    >(functions, PORTAL_CALLABLES.rondaSesionQr),
+    rondaSesionEnd: httpsCallable<{ sesionId: string }, { ok: boolean; estado: string }>(
+      functions,
+      PORTAL_CALLABLES.rondaSesionEnd,
+    ),
   };
 }
 

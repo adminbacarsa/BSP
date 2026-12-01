@@ -807,6 +807,26 @@ function HoyScreenContent() {
                         onPress={onLate}
                       />
                     ) : null}
+                    {mainShift?.objectiveId && !mainShift.isFranco ? (
+                      <CommandButton
+                        label="Rondas"
+                        variant="primary"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/rondas',
+                            params: {
+                              objectiveId: String(mainShift.objectiveId),
+                              ...(mainShift.empresaId
+                                ? { empresaId: String(mainShift.empresaId) }
+                                : employee?.empresaId
+                                  ? { empresaId: String(employee.empresaId) }
+                                  : {}),
+                              ...(mainShift.id ? { shiftId: String(mainShift.id) } : {}),
+                            },
+                          })
+                        }
+                      />
+                    ) : null}
                   </View>
                 )
               }
