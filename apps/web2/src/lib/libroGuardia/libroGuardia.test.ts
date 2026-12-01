@@ -7,8 +7,10 @@ import {
   empresaDelObjetivo,
   esSesionAdminLibro,
   estadoEnObjetivo,
+  etiquetaEmpresaLibro,
   quienesAdentro,
   rangoLibro,
+  resolverEmpresaLibroAdmin,
   rutaArchivoLibro,
   textoRelevo,
 } from '@/lib/libroGuardia/libroGuardia';
@@ -124,4 +126,23 @@ test('guardia sin claims de staff abre como empleado', () => {
     inSystemUsers: false,
     inEmpleados: false,
   }), true);
+});
+
+test('admin multiempresa del Libro respeta la empresa guardada del Centro de Comando', () => {
+  assert.equal(resolverEmpresaLibroAdmin({
+    verTodas: true,
+    empresaPerfil: 'bacarsa',
+    empresaGuardada: 'pruebas_sa',
+  }), 'pruebas_sa');
+  assert.equal(resolverEmpresaLibroAdmin({
+    verTodas: true,
+    empresaPerfil: 'bacarsa',
+    empresaGuardada: '',
+  }), 'bacarsa');
+  assert.equal(resolverEmpresaLibroAdmin({
+    verTodas: false,
+    empresaPerfil: 'bacarsa',
+    empresaGuardada: 'pruebas_sa',
+  }), 'bacarsa');
+  assert.equal(etiquetaEmpresaLibro('pruebas_sa'), 'Pruebas SA');
 });

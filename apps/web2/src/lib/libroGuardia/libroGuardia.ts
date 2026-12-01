@@ -242,3 +242,27 @@ export function esSesionAdminLibro(input: {
   if (!input.inEmpleados) return true;
   return false;
 }
+
+/**
+ * Empresa del Libro en modo admin.
+ * Quien puede ver todas (SuperAdmin / allEmpresas) usa la misma selección
+ * que el Centro de Comando (localStorage), no un mix de tenants.
+ */
+export function resolverEmpresaLibroAdmin(input: {
+  verTodas: boolean;
+  empresaPerfil?: string | null;
+  empresaGuardada?: string | null;
+}): string {
+  const perfil = String(input.empresaPerfil || '').trim();
+  const guardada = String(input.empresaGuardada || '').trim();
+  if (input.verTodas) return guardada || perfil;
+  return perfil || guardada;
+}
+
+export function etiquetaEmpresaLibro(empresaId?: string | null): string {
+  const id = String(empresaId || '').trim();
+  if (!id) return 'Todas las empresas';
+  if (id === 'bacarsa') return 'Bacar SA';
+  if (id === 'pruebas_sa') return 'Pruebas SA';
+  return id;
+}

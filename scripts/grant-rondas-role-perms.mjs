@@ -1,7 +1,9 @@
 /**
- * Agrega permisos RONDAS a roles que ya tienen OPERATIONS o SUPERVISION.
- * - OPERATIONS (o SUPERVISION read) → RONDAS read
+ * Agrega permisos RONDAS a roles operativos / admin.
  * - SUPERVISION create/update → RONDAS read+create+update
+ * - OPERATIONS o SUPERVISION read → RONDAS read
+ * - ADMIN o CONFIG create/update → RONDAS read+create+update+delete
+ * - CONFIG read (ej. SOPORTE) → RONDAS read
  * Solo agrega acciones faltantes; no saca las existentes.
  *
  *   node scripts/grant-rondas-role-perms.mjs
@@ -44,12 +46,22 @@ function asActions(v) {
   return Array.isArray(v) ? [...new Set(v.map((x) => String(x)).filter(Boolean))] : [];
 }
 
-function desiredRondas(perms) {
+function desiredRondas(perms, roleId) {
+  const id = String(roleId || '').trim().toUpperCase();
   const ops = asActions(perms.OPERATIONS);
   const sup = asActions(perms.SUPERVISION);
+  const conf = asActions(perms.CONFIG);
   const canEditSup = sup.includes('create') || sup.includes('update');
+  const canEditConfig = conf.includes('create') || conf.includes('update');
+  if (id === 'ADMIN' || canEditConfig) return ['read', 'create', 'update', 'delete'];
   if (canEditSup) return ['read', 'create', 'update'];
-  if (ops.includes('read') || ops.includes('update') || ops.includes('create') || sup.includes('read')) {
+  if (
+    ops.includes('read') ||
+    ops.includes('update') ||
+    ops.includes('create') ||
+    sup.includes('read') ||
+    conf.includes('read')
+  ) {
     return ['read'];
   }
   return null;
@@ -72,7 +84,7 @@ async function main() {
   for (const d of snap.docs) {
     const data = d.data() || {};
     const perms = { ...(data.permissions || {}) };
-    const desired = desiredRondas(perms);
+    const desired = desiredRondas(perms, d.id);
     if (!desired) continue;
     const before = asActions(perms.RONDAS);
     const after = asActions([...before, ...desired]);

@@ -16,13 +16,16 @@ import {
   empresaDelObjetivo,
   esSesionAdminLibro,
   estadoEnObjetivo,
+  etiquetaEmpresaLibro,
   fechaDe,
   quienesAdentro,
   rangoLibro,
+  resolverEmpresaLibroAdmin,
   rutaArchivoLibro,
   textoRelevo,
   type TurnoLibro,
 } from '@/lib/libroGuardia/libroGuardia';
+import { SUPERADMIN_EMPRESA_STORAGE_KEY } from '@/lib/multiempresa';
 import MarcarCircuitoRonda, {
   type MarcaCircuitoPayload,
 } from '@/components/objetivo/MarcarCircuitoRonda';
@@ -120,6 +123,7 @@ interface ObjetivoInfo {
 interface ClienteConObjetivos {
   id: string;
   name: string;
+  empresaId?: string;
   objetivos: ObjetivoInfo[];
 }
 
@@ -398,14 +402,19 @@ function SinTurno({ nombre, onLogout }: { nombre: string; onLogout: () => void }
 
 // ─── Selector — dos niveles ────────────────────────────────────────────────────
 
-function SelectorObjetivo({ clientes, onSelect, onLogout, nombre }: {
+function SelectorObjetivo({ clientes, onSelect, onLogout, nombre, empresaActiva, empresasOpciones, onChangeEmpresa }: {
   clientes: ClienteConObjetivos[];
   onSelect: (obj: ObjetivoInfo) => void;
   onLogout: () => void;
   nombre: string;
+  empresaActiva: string;
+  empresasOpciones: { id: string; name: string }[];
+  onChangeEmpresa?: (empresaId: string) => void;
 }) {
   const [search,        setSearch]        = useState('');
   const [clienteActivo, setClienteActivo] = useState<ClienteConObjetivos | null>(null);
+  const variasEmpresas = new Set(clientes.map(c => String(c.empresaId || '').trim()).filter(Boolean)).size > 1
+    || empresasOpciones.length > 1;
 
   if (!clienteActivo) {
     const filtered = clientes.filter(c => !search || c.name.toLowerCase().includes(search.toLowerCase()));
@@ -423,6 +432,23 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre }: {
           </div>
           <h1 className="text-slate-800 font-black text-lg mt-2">Clientes</h1>
           <p className="text-slate-400 text-xs">Admin · {nombre}</p>
+          <div className="mt-2 flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[11px] font-bold">
+              Empresa · {etiquetaEmpresaLibro(empresaActiva)}
+            </span>
+            {onChangeEmpresa && empresasOpciones.length > 1 && (
+              <select
+                value={empresaActiva}
+                onChange={(e) => onChangeEmpresa(e.target.value)}
+                className="text-[11px] font-bold text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none"
+                aria-label="Cambiar empresa del Libro"
+              >
+                {empresasOpciones.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name || etiquetaEmpresaLibro(e.id)}</option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
         <div className="px-4 py-3 bg-white border-b border-slate-100 flex-shrink-0">
           <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
@@ -436,7 +462,7 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre }: {
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <Building2 size={28} className="text-slate-300 mb-2" strokeWidth={1.5} />
-              <p className="text-slate-400 text-sm">Sin clientes</p>
+              <p className="text-slate-400 text-sm">Sin clientes en {etiquetaEmpresaLibro(empresaActiva)}</p>
             </div>
           ) : filtered.map(cliente => (
             <button key={cliente.id} onClick={() => { setSearch(''); setClienteActivo(cliente); }}
@@ -446,7 +472,10 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre }: {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-slate-800 text-sm font-bold truncate">{cliente.name}</p>
-                <p className="text-slate-400 text-xs mt-0.5">{cliente.objetivos.length} objetivo{cliente.objetivos.length !== 1 ? 's' : ''}</p>
+                <p className="text-slate-400 text-xs mt-0.5">
+                  {cliente.objetivos.length} objetivo{cliente.objetivos.length !== 1 ? 's' : ''}
+                  {variasEmpresas && cliente.empresaId ? ` · ${etiquetaEmpresaLibro(cliente.empresaId)}` : ''}
+                </p>
               </div>
               <ChevronRight size={16} className="text-slate-300 flex-shrink-0" />
             </button>
@@ -1921,6 +1950,11 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
           <div>
             <h1 className="text-slate-800 font-black text-lg leading-tight">{objetivo.name}</h1>
             {objetivo.clientName && <p className="text-slate-500 text-xs mt-0.5">{objetivo.clientName}</p>}
+            {empresaId && (
+              <p className="text-indigo-600 text-[11px] font-bold mt-0.5">
+                Empresa · {etiquetaEmpresaLibro(empresaId)}
+              </p>
+            )}
             {objetivo.address && <p className="text-slate-400 text-[11px] mt-0.5 flex items-center gap-1"><MapPin size={10} />{objetivo.address}</p>}
           </div>
           <div className="text-right flex-shrink-0">
@@ -2103,6 +2137,8 @@ export default function ObjetivoPortal() {
   const [empNombre,   setEmpNombre]   = useState('');
   const [empleadoId,  setEmpleadoId]  = useState('');
   const [empresaSesion, setEmpresaSesion] = useState('');
+  const [puedeVerTodas, setPuedeVerTodas] = useState(false);
+  const [empresasOpciones, setEmpresasOpciones] = useState<{ id: string; name: string }[]>([]);
   const [isAdmin,     setIsAdmin]     = useState(false);
   const [turno,       setTurno]       = useState<TurnoActivo | null>(null);
   const [objetivo,    setObjetivo]    = useState<ObjetivoInfo | null>(null);
@@ -2168,9 +2204,21 @@ export default function ObjetivoPortal() {
         systemRole,
       });
 
+      let empresaGuardada = '';
+      try {
+        empresaGuardada = String(localStorage.getItem(SUPERADMIN_EMPRESA_STORAGE_KEY) || '').trim();
+      } catch { /* sin storage */ }
+
+      const empresaLibro = resolverEmpresaLibroAdmin({
+        verTodas,
+        empresaPerfil: empresaFiltro,
+        empresaGuardada,
+      });
+
       setIsAdmin(admin);
+      setPuedeVerTodas(verTodas);
       setEmpleadoId(admin ? '' : empDocId);
-      setEmpresaSesion(verTodas ? '' : empresaFiltro);
+      setEmpresaSesion(empresaLibro);
 
       // Solo sellar claim de empresa para guardias reales; un admin mal vinculado no hereda el empleado.
       if (!admin && inEmpleados && empresaFiltro) {
@@ -2188,13 +2236,41 @@ export default function ObjetivoPortal() {
 
       if (admin) {
         setEmpNombre(adminName || auth.currentUser?.email || 'Admin');
-        if (!verTodas && !empresaFiltro) setClientes([]);
-        else await loadAllObjetivos(verTodas ? '' : empresaFiltro);
+        if (verTodas) await loadEmpresasOpciones();
+        else setEmpresasOpciones(empresaLibro ? [{ id: empresaLibro, name: etiquetaEmpresaLibro(empresaLibro) }] : []);
+        if (!empresaLibro && !verTodas) setClientes([]);
+        else await loadAllObjetivos(empresaLibro);
       } else {
         setEmpNombre(empName || fireUser?.email || 'Guardia');
         await loadTurnoActivo(empDocId, uid);
       }
     } catch (e) { console.error('Error init:', e); } finally { setLoadingInit(false); }
+  };
+
+  const loadEmpresasOpciones = async () => {
+    try {
+      const snap = await getDocs(collection(db, 'empresas'));
+      const lista = snap.docs
+        .map((d) => {
+          const data = d.data() || {};
+          if (data.active === false || data.status === 'INACTIVE') return null;
+          return { id: d.id, name: String(data.name || etiquetaEmpresaLibro(d.id)) };
+        })
+        .filter((x): x is { id: string; name: string } => !!x)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      setEmpresasOpciones(lista);
+    } catch {
+      setEmpresasOpciones([]);
+    }
+  };
+
+  const cambiarEmpresaLibro = async (empresaId: string) => {
+    const next = String(empresaId || '').trim();
+    if (!next || next === empresaSesion) return;
+    setObjetivo(null);
+    setEmpresaSesion(next);
+    try { localStorage.setItem(SUPERADMIN_EMPRESA_STORAGE_KEY, next); } catch { /* ignore */ }
+    await loadAllObjetivos(next);
   };
 
   const loadAllObjetivos = async (empresaId: string) => {
@@ -2214,7 +2290,14 @@ export default function ObjetivoPortal() {
         clientId: d.id,
         empresaId: data.empresaId || undefined,
       }));
-      if (objetivos.length > 0) lista.push({ id: d.id, name: data.name || data.nombre || d.id, objetivos });
+      if (objetivos.length > 0) {
+        lista.push({
+          id: d.id,
+          name: data.name || data.nombre || d.id,
+          empresaId: data.empresaId || undefined,
+          objetivos,
+        });
+      }
     }
     lista.sort((a, b) => a.name.localeCompare(b.name)); setClientes(lista);
   };
@@ -2274,7 +2357,21 @@ export default function ObjetivoPortal() {
   ) : null;
 
   if (!fireUser) return <><Head><title>Libro de Guardia · COSP</title></Head>{offlineBanner}<LoginScreen onLogin={u => setFireUser(u)} /></>;
-  if (isAdmin && !objetivo) return <><Head><title>Libro de Guardia · COSP</title></Head>{offlineBanner}<SelectorObjetivo clientes={clientes} onSelect={obj => setObjetivo(obj)} onLogout={handleLogout} nombre={empNombre} /></>;
+  if (isAdmin && !objetivo) return (
+    <>
+      <Head><title>Libro de Guardia · COSP</title></Head>
+      {offlineBanner}
+      <SelectorObjetivo
+        clientes={clientes}
+        onSelect={obj => setObjetivo(obj)}
+        onLogout={handleLogout}
+        nombre={empNombre}
+        empresaActiva={empresaSesion}
+        empresasOpciones={empresasOpciones}
+        onChangeEmpresa={puedeVerTodas ? cambiarEmpresaLibro : undefined}
+      />
+    </>
+  );
   if (!isAdmin && !turno) return <><Head><title>Libro de Guardia · COSP</title></Head>{offlineBanner}<SinTurno nombre={empNombre} onLogout={handleLogout} /></>;
   if (!objetivo) return null;
 
