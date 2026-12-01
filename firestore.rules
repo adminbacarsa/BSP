@@ -955,6 +955,17 @@ service cloud.firestore {
       allow delete: if tenantAdminDelete();
     }
 
+    // Circuitos de ronda por objetivo (módulo Rondas). Baja = activo false.
+    match /objetivo_rondas/{docId} {
+      allow read: if tenantAdminRead()
+        || (isPortalGuardia()
+          && claimEmpresaId() != ''
+          && docEmpresaId(resource.data) == claimEmpresaId());
+      allow create: if tenantAdminCreate() && docEmpresaId(request.resource.data) != '';
+      allow update: if tenantAdminUpdate();
+      allow delete: if isSuperAdmin();
+    }
+
     match /objetivo_consigna_lecturas/{docId} {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null

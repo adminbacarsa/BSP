@@ -3,7 +3,7 @@ import * as functions from 'firebase-functions/v1';
 import { isSuperAdminRole, normalizeRoleId } from '../common/role.util';
 
 /** Módulos expuestos a la app staff multi-rol (alineado con config/modules.ts). */
-export const STAFF_APP_MODULE_KEYS = ['OPERATIONS', 'SUPERVISION', 'RRHH', 'PLANNING'] as const;
+export const STAFF_APP_MODULE_KEYS = ['OPERATIONS', 'SUPERVISION', 'RONDAS', 'RRHH', 'PLANNING'] as const;
 export type StaffAppModuleKey = (typeof STAFF_APP_MODULE_KEYS)[number];
 
 const BASE_ACTIONS = ['read', 'create', 'update', 'delete'] as const;
@@ -119,7 +119,7 @@ export async function resolvePanelUserForUid(
     permissions = fullStaffModulePermissions() as unknown as Record<string, string[]>;
     const superKeys = [
       'DASHBOARD', 'OPERATIONS', 'PLANNING', 'PLANNING_AI', 'RRHH', 'CLIENTS',
-      'SERVICES', 'REPORTS', 'ANALYSIS', 'HOURS_BANK', 'ASSISTANT', 'CONFIG', 'SUPERVISION',
+      'SERVICES', 'REPORTS', 'ANALYSIS', 'HOURS_BANK', 'ASSISTANT', 'CONFIG', 'SUPERVISION', 'RONDAS',
     ];
     for (const k of superKeys) {
       if (!permissions[k]) {

@@ -10,7 +10,7 @@ import { signOut } from 'firebase/auth';
 import { PageHeaderProvider, usePageHeader } from '@/context/PageHeaderContext';
 import {
   Menu, X, LogOut, Briefcase, BarChart3, Users,
-  Settings, Calendar, LayoutDashboard, Radio, ShieldCheck, Activity, AlertCircle, BookOpen, Building2, ChevronDown, TrendingUp, Shield, FlaskConical, ClipboardList, GraduationCap, Lock, Database
+  Settings, Calendar, LayoutDashboard, Radio, ShieldCheck, Activity, AlertCircle, BookOpen, Building2, ChevronDown, TrendingUp, Shield, FlaskConical, ClipboardList, GraduationCap, Lock, Database, Navigation
 } from 'lucide-react';
 import { getStoredTheme, type AppTheme } from '@/lib/themeManager';
 import { applyCompanyTheme } from '@/lib/companyTheme';
@@ -55,6 +55,7 @@ function getTitleByPath(pathname: string): string | null {
   if (pathname.startsWith('/admin/cotizador'))       return 'Cotizador';
   if (pathname.startsWith('/admin/analisis'))        return 'Análisis';
   if (pathname.startsWith('/admin/supervision'))     return 'Supervisión';
+  if (pathname.startsWith('/admin/rondas'))          return 'Rondas';
   if (pathname.startsWith('/admin/capacitacion'))    return 'Capacitación';
   return null;
 }
@@ -886,6 +887,15 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
                   {pendientesCount > 99 ? '99+' : pendientesCount}
                 </span>
               )}
+            </Link>
+          )}
+
+          {canReadModule('RONDAS') && !isTraining && (
+            <Link href="/admin/rondas" prefetch={false} title="Rondas"
+              className={getLinkHoverClass('/admin/rondas')}
+              style={getLinkStyle('/admin/rondas')}>
+              <Navigation size={18} className="shrink-0" />
+              {sidebarOpen && <span className="animate-in fade-in whitespace-nowrap flex-1">Rondas</span>}
             </Link>
           )}
 

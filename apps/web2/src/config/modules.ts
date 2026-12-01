@@ -11,6 +11,7 @@ export const SYSTEM_MODULES = [
     { key: 'ANALYSIS', label: '🔬 Análisis Operativo' },
     { key: 'HOURS_BANK', label: '🏦 Banco de Horas' },
     { key: 'SUPERVISION', label: '🛡️ Supervisión' },
+    { key: 'RONDAS', label: '🧭 Rondas' },
     { key: 'ASSISTANT', label: '🤖 Asistente IA (globo)' },
     { key: 'API_KEYS', label: '🔑 Liquidaciones y API Keys' },
     { key: 'CONFIG', label: '⚙️ Configuración Global' }

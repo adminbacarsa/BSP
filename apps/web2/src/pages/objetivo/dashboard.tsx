@@ -22,6 +22,9 @@ import {
   empresaDelObjetivo,
   type TurnoLibro,
 } from '@/lib/libroGuardia/libroGuardia';
+import MarcarCircuitoRonda, {
+  type MarcaCircuitoPayload,
+} from '@/components/objetivo/MarcarCircuitoRonda';
 import {
   ShieldCheck, LogOut, Mic, MicOff, Camera, Image as ImageIcon,
   AlertTriangle, ArrowRightCircle, ArrowLeftCircle, Navigation,
@@ -43,6 +46,13 @@ interface LibroEntry {
   etiqueta?: string;
   gravedad?: Gravedad;
   text?: string;
+  rondaId?: string;
+  puntoRondaId?: string;
+  puntoRondaNombre?: string;
+  rondaVueltaId?: string;
+  validacion?: string;
+  canal?: string;
+  distanciaM?: number;
   accionTomada?: string;
   imageUrl?: string;
   audioUrl?: string;
@@ -591,6 +601,49 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
     );
   });
 
+  const baseLibroFields = () => ({
+    objectiveId,
+    empresaId,
+    clientId:       turno?.clientId     || objetivo.clientId    || '',
+    objetivoNombre: objetivo.name       || turno?.objectiveName || '',
+    clientName:     objetivo.clientName || turno?.clientName    || '',
+    shiftId:        turno?.id           || '',
+    employeeId:     empleadoId || auth.currentUser?.uid || '',
+    empleadoUid:    auth.currentUser?.uid || '',
+    empleadoNombre,
+    origen: 'LIBRO_GUARDIA' as const,
+    createdAt: serverTimestamp(),
+  });
+
+  const handleMarcaCircuito = async (marca: MarcaCircuitoPayload) => {
+    if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar.'); return; }
+    setSaving(true);
+    try {
+      await addDoc(collection(db, 'libro_guardia'), {
+        ...baseLibroFields(),
+        type: 'ronda',
+        etiqueta: 'RONDA',
+        gravedad: 'BAJA' as Gravedad,
+        text: marca.text,
+        rondaId: marca.rondaId,
+        rondaNombre: marca.rondaNombre,
+        puntoRondaId: marca.punto.id,
+        puntoRondaNombre: marca.punto.nombre,
+        rondaVueltaId: marca.rondaVueltaId,
+        validacion: marca.validacion,
+        canal: marca.canal,
+        ...(marca.distanciaM != null && { distanciaM: marca.distanciaM }),
+        ...(marca.lat != null && marca.lng != null && { lat: marca.lat, lng: marca.lng }),
+      });
+      onSave();
+      onClose();
+    } catch (e: any) {
+      alert('Error al marcar el punto: ' + (e?.message || e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
     const descripcion = texto.trim() || transcription.trim();
     if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar.'); return; }
@@ -624,15 +677,8 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
       const abre = abreIncidenteLibro(tipo, etiqueta, gravedad);
       const punto = (tipo === 'ronda' || tipo === 'sos') ? await ubicacionActual() : null;
       await addDoc(collection(db, 'libro_guardia'), {
-        objectiveId,
-        empresaId,
-        clientId:       turno?.clientId     || objetivo.clientId    || '',
-        objetivoNombre: objetivo.name       || turno?.objectiveName || '',
-        clientName:     objetivo.clientName || turno?.clientName    || '',
-        shiftId:        turno?.id           || '',
-        employeeId:     empleadoId || auth.currentUser?.uid || '',
-        empleadoUid:    auth.currentUser?.uid || '',
-        empleadoNombre, type: tipo, etiqueta, gravedad,
+        ...baseLibroFields(),
+        type: tipo, etiqueta, gravedad,
         text:           descripcion,
         ...(accion.trim() && { accionTomada: accion.trim() }),
         ...(imgUrl        && { imageUrl: imgUrl }),
@@ -640,8 +686,6 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
         ...(transcription && { transcription }),
         ...(punto && { lat: punto.lat, lng: punto.lng }),
         ...(abre && { estadoIncidente: 'ABIERTO' as const }),
-        origen: 'LIBRO_GUARDIA',
-        createdAt: serverTimestamp(),
       });
       if (alertaCentroControl(tipo, etiqueta, gravedad)) {
         try {
@@ -713,6 +757,15 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
               })}
             </div>
           </div>
+
+          {tipo === 'ronda' && empresaId && (
+            <MarcarCircuitoRonda
+              empresaId={empresaId}
+              objectiveId={objectiveId}
+              busy={saving}
+              onMarcar={handleMarcaCircuito}
+            />
+          )}
 
           {/* Categoría — tabs de grupo + chips */}
           <div>
@@ -1619,6 +1672,13 @@ function EntradaCard({ entry, isAdmin, onCerrarIncidente }: {
 
       {/* Contenido */}
       <div className="px-4 pb-3 flex flex-col gap-2.5">
+        {entry.puntoRondaNombre && (
+          <p className="text-[11px] font-black uppercase text-violet-600 mb-1">
+            Punto · {entry.puntoRondaNombre}
+            {entry.validacion ? ` · ${entry.validacion}` : ''}
+            {entry.distanciaM != null ? ` · ${entry.distanciaM} m` : ''}
+          </p>
+        )}
         {entry.text && <p className="text-sm text-slate-700 leading-relaxed">{entry.text}</p>}
         {entry.transcription && !entry.text && <p className="text-sm text-slate-600 italic">"{entry.transcription}"</p>}
         {entry.accionTomada && (

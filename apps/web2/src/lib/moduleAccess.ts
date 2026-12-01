@@ -12,6 +12,7 @@ export const MODULE_HOME_PATH: Record<string, string> = {
   ANALYSIS: '/admin/analisis',
   HOURS_BANK: '/admin/banco-horas',
   SUPERVISION: '/admin/supervision',
+  RONDAS: '/admin/rondas',
   CONFIG: '/admin/configuracion',
 };
 
@@ -26,6 +27,7 @@ const MODULE_PATH_PREFIX: { module: string; prefix: string }[] = [
   { module: 'ANALYSIS', prefix: '/admin/analisis' },
   { module: 'HOURS_BANK', prefix: '/admin/banco-horas' },
   { module: 'SUPERVISION', prefix: '/admin/supervision' },
+  { module: 'RONDAS', prefix: '/admin/rondas' },
   { module: 'CONFIG', prefix: '/admin/configuracion' },
   { module: 'EVENTUALES', prefix: '/admin/rrhh/eventuales' },
 ];
@@ -46,6 +48,7 @@ export function firstAllowedAdminPath(permissions: Record<string, string[]>): st
     'REPORTS',
     'ANALYSIS',
     'SUPERVISION',
+    'RONDAS',
     'EVENTUALES',
     'HOURS_BANK',
     'DASHBOARD',
