@@ -308,5 +308,10 @@ export function aplicarQrSesion(input: {
 export function textoIntencionIniciarRonda(raw: string): boolean {
   const t = String(raw || '').trim().toLowerCase();
   if (!t) return false;
-  return /^(iniciar\s+)?ronda\b/.test(t) || t === 'track' || t === 'iniciar track';
+  // «ronda», «iniciar ronda», «iniciar la ronda …», track
+  return (
+    /^(iniciar\s+(la\s+)?)?ronda\b/.test(t)
+    || t === 'track'
+    || t === 'iniciar track'
+  );
 }

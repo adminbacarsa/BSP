@@ -86,6 +86,7 @@ test('normPhoneRonda saca 549 y no dígitos', () => {
 test('textoIntencionIniciarRonda', () => {
   assert.equal(textoIntencionIniciarRonda('ronda'), true);
   assert.equal(textoIntencionIniciarRonda('Iniciar ronda porfa'), true);
+  assert.equal(textoIntencionIniciarRonda('iniciar la ronda'), true);
   assert.equal(textoIntencionIniciarRonda('hola'), false);
 });
 

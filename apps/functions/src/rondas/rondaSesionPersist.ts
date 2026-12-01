@@ -189,41 +189,58 @@ export async function resolverPhoneEmpleado(
   return String(raw || '').replace(/\D/g, '').replace(/^549/, '').replace(/^0+/, '');
 }
 
-export async function rondaDefaultDelObjetivo(
+function mapRondaDoc(
+  d: FirebaseFirestore.QueryDocumentSnapshot,
+): (ObjetivoRonda & { id: string }) | null {
+  const data = d.data();
+  const row: ObjetivoRonda & { id: string } = {
+    id: d.id,
+    empresaId: String(data.empresaId || '').trim(),
+    clientId: String(data.clientId || '').trim(),
+    clientName: String(data.clientName || '').trim(),
+    objectiveId: String(data.objectiveId || '').trim(),
+    objectiveName: String(data.objectiveName || '').trim(),
+    nombre: String(data.nombre || 'Ronda').trim(),
+    activo: true,
+    frecuenciaMinutos:
+      data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
+        ? null
+        : Number(data.frecuenciaMinutos),
+    puntos: cleanPuntosRonda(data.puntos),
+  };
+  if (!puntosActivos(row).length) return null;
+  return row;
+}
+
+/** Circuitos activos con al menos un punto (máx. 10). */
+export async function listarRondasActivasObjetivo(
   db: FirebaseFirestore.Firestore,
   empresaId: string,
   objectiveId: string,
-): Promise<(ObjetivoRonda & { id: string }) | null> {
+): Promise<Array<ObjetivoRonda & { id: string }>> {
   const snap = await db
     .collection(OBJETIVO_RONDAS)
     .where('empresaId', '==', empresaId)
     .where('objectiveId', '==', objectiveId)
     .where('activo', '==', true)
-    .limit(5)
+    .limit(10)
     .get();
-  if (snap.empty) return null;
-  let best: (ObjetivoRonda & { id: string }) | null = null;
+  if (snap.empty) return [];
+  const out: Array<ObjetivoRonda & { id: string }> = [];
   for (const d of snap.docs) {
-    const data = d.data();
-    const row: ObjetivoRonda & { id: string } = {
-      id: d.id,
-      empresaId: String(data.empresaId || '').trim(),
-      clientId: String(data.clientId || '').trim(),
-      clientName: String(data.clientName || '').trim(),
-      objectiveId: String(data.objectiveId || '').trim(),
-      objectiveName: String(data.objectiveName || '').trim(),
-      nombre: String(data.nombre || 'Ronda').trim(),
-      activo: true,
-      frecuenciaMinutos:
-        data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
-          ? null
-          : Number(data.frecuenciaMinutos),
-      puntos: cleanPuntosRonda(data.puntos),
-    };
-    if (!puntosActivos(row).length) continue;
-    if (!best) best = row;
+    const row = mapRondaDoc(d);
+    if (row) out.push(row);
   }
-  return best;
+  return out;
+}
+
+export async function rondaDefaultDelObjetivo(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  objectiveId: string,
+): Promise<(ObjetivoRonda & { id: string }) | null> {
+  const list = await listarRondasActivasObjetivo(db, empresaId, objectiveId);
+  return list[0] || null;
 }
 
 export { admin };

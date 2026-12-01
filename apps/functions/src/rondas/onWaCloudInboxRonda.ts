@@ -1,5 +1,6 @@
 /**
  * Procesa mensajes WA Cloud (location / image / texto "ronda") contra sesiones activas.
+ * Preferir texto del QR (COSP-RONDA|…) sobre foto.
  */
 import * as admin from 'firebase-admin';
 import * as functions from 'firebase-functions/v1';
@@ -19,11 +20,24 @@ import {
   buscarSesionActivaPorPhone,
   cargarRonda,
   crearSesionDoc,
+  listarRondasActivasObjetivo,
   persistirSesionYMarcas,
-  rondaDefaultDelObjetivo,
 } from './rondaSesionPersist';
 import { descargarMediaWaCloud } from './waCloudMedia';
-import { parsePayloadQrPunto } from './rondasLogic';
+import { parsePayloadQrPunto, puntosActivos } from './rondasLogic';
+import {
+  msgAyudaRonda,
+  msgPuntoMarcadoGps,
+  msgPuntoMarcadoQr,
+  msgQrIllegibleFoto,
+  msgRondaIniciada,
+  msgSesionVencida,
+  msgSinCircuito,
+  msgSinSesion,
+  msgSinTurno,
+  msgYaActiva,
+  textoPideAyudaRonda,
+} from './waRondaMensajes';
 
 async function responderWa(
   db: FirebaseFirestore.Firestore,
@@ -82,7 +96,11 @@ async function buscarTurnoPorPhone(
 
   const toMs = (v: unknown): number => {
     if (v == null) return NaN;
-    if (typeof v === 'object' && v !== null && typeof (v as { toMillis?: () => number }).toMillis === 'function') {
+    if (
+      typeof v === 'object'
+      && v !== null
+      && typeof (v as { toMillis?: () => number }).toMillis === 'function'
+    ) {
       return (v as { toMillis: () => number }).toMillis();
     }
     const n = new Date(String(v)).getTime();
@@ -111,10 +129,15 @@ async function buscarTurnoPorPhone(
     if (status === 'CANCELLED' || status === 'INACTIVE') continue;
     const start = toMs(data.startTime);
     const end = toMs(data.endTime ?? data.startTime);
-    const enCurso = Number.isFinite(start) && Number.isFinite(end) && start <= now && now <= end + 60 * 60 * 1000;
+    const enCurso =
+      Number.isFinite(start)
+      && Number.isFinite(end)
+      && start <= now
+      && now <= end + 60 * 60 * 1000;
     const row = {
       employeeId: String(data.employeeId || data.empleadoId || '').trim(),
-      empleadoNombre: String(data.employeeName || data.empleadoNombre || data.nombre || '').trim() || 'Guardia',
+      empleadoNombre:
+        String(data.employeeName || data.empleadoNombre || data.nombre || '').trim() || 'Guardia',
       objectiveId: String(data.objectiveId || '').trim(),
       objectiveName: String(data.objectiveName || data.objetivoNombre || '').trim(),
       clientId: String(data.clientId || '').trim(),
@@ -150,16 +173,23 @@ export const onWaCloudInboxRonda = functions
       return null;
     }
 
+    // 0) Ayuda
+    if (type === 'text' && textoPideAyudaRonda(text)) {
+      await responderWa(db, empresaId, phone, msgAyudaRonda());
+      await marcarProcesado(snap.ref, { rondaAction: 'ayuda' });
+      return null;
+    }
+
     // 1) Intención de iniciar por texto
     if (type === 'text' && textoIntencionIniciarRonda(text)) {
       const activa = await buscarSesionActivaPorPhone(db, empresaId, phone);
       if (activa) {
-        const faltan = Math.max(0, Number(activa.expiresAtMs) - Date.now());
+        const faltanMin = Math.max(0, Number(activa.expiresAtMs) - Date.now()) / 60_000;
         await responderWa(
           db,
           empresaId,
           phone,
-          `Ya tenés una ronda activa (${activa.rondaNombre}). Quedan ~${Math.round(faltan / 60000)} min. Compartí ubicación en vivo o mandá foto del QR.`,
+          msgYaActiva(activa.rondaNombre, faltanMin),
         );
         await marcarProcesado(snap.ref, { rondaSkip: 'ya_activa', rondaSesionId: activa.id });
         return null;
@@ -167,19 +197,20 @@ export const onWaCloudInboxRonda = functions
 
       const turno = await buscarTurnoPorPhone(db, empresaId, phone);
       if (!turno) {
-        await responderWa(
-          db,
-          empresaId,
-          phone,
-          'No encontré tu turno con este teléfono. Iniciá el track desde el Libro de Guardia o la App.',
-        );
+        await responderWa(db, empresaId, phone, msgSinTurno());
         await marcarProcesado(snap.ref, { rondaSkip: 'sin_turno' });
         return null;
       }
 
-      const ronda = await rondaDefaultDelObjetivo(db, empresaId, turno.objectiveId);
+      const circuitos = await listarRondasActivasObjetivo(db, empresaId, turno.objectiveId);
+      const ronda = circuitos[0] || null;
       if (!ronda) {
-        await responderWa(db, empresaId, phone, 'Tu objetivo no tiene circuito de ronda configurado.');
+        await responderWa(
+          db,
+          empresaId,
+          phone,
+          msgSinCircuito(turno.objectiveName || undefined),
+        );
         await marcarProcesado(snap.ref, { rondaSkip: 'sin_ronda' });
         return null;
       }
@@ -206,23 +237,22 @@ export const onWaCloudInboxRonda = functions
         db,
         empresaId,
         phone,
-        `Ronda «${ronda.nombre}» iniciada por 30 min. Compartí tu ubicación en vivo (WhatsApp → Ubicación → En tiempo real) o mandá foto del QR de cada punto.`,
+        msgRondaIniciada({
+          rondaNombre: ronda.nombre,
+          objectiveName: turno.objectiveName || ronda.objectiveName,
+          otrasRondas: circuitos.map((c) => c.nombre),
+          minutos: DURACION_SESION_MS / 60_000,
+        }),
       );
       await marcarProcesado(snap.ref, { rondaSesionId: sesionId, rondaAction: 'start' });
       return null;
     }
 
-    // 2) Location / image → sesión activa
+    // 2) Location / image / QR texto → sesión activa
     const sesion = await buscarSesionActivaPorPhone(db, empresaId, phone);
     if (!sesion) {
-      // Si mandan location/QR sin sesión, avisar una sola vez
       if (type === 'location' || type === 'image' || (text && parsePayloadQrPunto(text))) {
-        await responderWa(
-          db,
-          empresaId,
-          phone,
-          'No hay ronda activa. Escribí «ronda» para iniciar (o usá Libro/App).',
-        );
+        await responderWa(db, empresaId, phone, msgSinSesion());
         await marcarProcesado(snap.ref, { rondaSkip: 'sin_sesion' });
       } else {
         await marcarProcesado(snap.ref, { rondaSkip: 'no_aplica' });
@@ -255,18 +285,21 @@ export const onWaCloudInboxRonda = functions
       await persistirSesionYMarcas(db, sesion.id!, result.sesion, result.nuevasMarcas);
       if (result.nuevasMarcas.length) {
         const names = result.nuevasMarcas.map((m) => m.puntoNombre).join(', ');
-        const activosN = (ronda.puntos || []).filter((p) => p.activo !== false).length;
+        const activosN = puntosActivos(ronda).length;
         const hechosN = result.sesion.puntosHechos?.length || 0;
         await responderWa(
           db,
           empresaId,
           phone,
-          result.sesion.estado === 'COMPLETA'
-            ? `Circuito completo. Ultimo punto: ${names}.`
-            : `Punto marcado: ${names}. Hechos ${hechosN}/${activosN}.`,
+          msgPuntoMarcadoGps({
+            nombres: names,
+            hechos: hechosN,
+            total: activosN,
+            completa: result.sesion.estado === 'COMPLETA',
+          }),
         );
       } else if (result.vencida) {
-        await responderWa(db, empresaId, phone, 'La sesión de ronda venció. Escribí «ronda» para otra.');
+        await responderWa(db, empresaId, phone, msgSesionVencida());
       }
       await marcarProcesado(snap.ref, {
         rondaSesionId: sesion.id,
@@ -276,31 +309,29 @@ export const onWaCloudInboxRonda = functions
       return null;
     }
 
-    // QR por texto o imagen
+    // QR: priorizar texto del mensaje; foto solo si no hay payload parseable.
     let qrPayload = '';
+    let qrFuente: 'texto' | 'imagen' | '' = '';
     if (text && parsePayloadQrPunto(text)) {
       qrPayload = text.trim();
+      qrFuente = 'texto';
     } else if (type === 'image' && mediaId) {
       const media = await descargarMediaWaCloud(db, { empresaId, mediaId });
       if (media?.buffer) {
         const rgba = decodificarImagen(media.buffer);
         if (rgba) {
           const decoded = leerQr(rgba);
-          if (decoded) qrPayload = decoded.trim();
+          if (decoded) {
+            qrPayload = decoded.trim();
+            qrFuente = 'imagen';
+          }
         }
       }
-    } else if (type === 'image' && text && parsePayloadQrPunto(text)) {
-      qrPayload = text.trim();
     }
 
     if (!qrPayload) {
       if (type === 'image') {
-        await responderWa(
-          db,
-          empresaId,
-          phone,
-          'No pude leer un QR de ronda en la foto. Acercá el código y reenviá, o pegá el texto COSP-RONDA|…',
-        );
+        await responderWa(db, empresaId, phone, msgQrIllegibleFoto());
         await marcarProcesado(snap.ref, { rondaSkip: 'qr_illegible', rondaSesionId: sesion.id });
       } else {
         await marcarProcesado(snap.ref, { rondaSkip: 'no_qr', rondaSesionId: sesion.id });
@@ -323,27 +354,22 @@ export const onWaCloudInboxRonda = functions
     const nuevas = result.marca ? [result.marca] : [];
     await persistirSesionYMarcas(db, sesion.id!, result.sesion, nuevas);
 
-    if (result.ok && result.marca) {
-      await responderWa(
-        db,
-        empresaId,
-        phone,
-        result.sesion.estado === 'COMPLETA'
-          ? `Circuito completo. Punto: ${result.marca.puntoNombre}.`
-          : `QR ok · ${result.marca.puntoNombre}.`,
-      );
-    } else {
-      await responderWa(
-        db,
-        empresaId,
-        phone,
-        result.mensaje || 'No se pudo validar el QR para esta ronda.',
-      );
-    }
+    await responderWa(
+      db,
+      empresaId,
+      phone,
+      msgPuntoMarcadoQr({
+        ok: result.ok,
+        puntoNombre: result.marca?.puntoNombre || '',
+        completa: result.sesion.estado === 'COMPLETA',
+        mensajeError: result.mensaje,
+      }),
+    );
     await marcarProcesado(snap.ref, {
       rondaSesionId: sesion.id,
       rondaAction: 'qr',
       rondaOk: result.ok,
+      rondaQrFuente: qrFuente || null,
     });
     return null;
   });
