@@ -549,11 +549,11 @@ const GRUPO_META: Record<string, { dot: string; activeCls: string }> = {
   'Administrativo':   { dot: 'bg-slate-400',   activeCls: 'bg-slate-600 border-slate-600 text-white'    },
 };
 
-function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empresaId, objectiveId, turno, objetivo }: {
+function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empresaId, objectiveId, turno, objetivo, tipoInicial = 'novedad' }: {
   onSave: () => void; onClose: () => void; empleadoNombre: string; empleadoId: string; empresaId: string;
-  objectiveId: string; turno: TurnoActivo | null; objetivo: ObjetivoInfo;
+  objectiveId: string; turno: TurnoActivo | null; objetivo: ObjetivoInfo; tipoInicial?: EntryType;
 }) {
-  const [tipo,         setTipo]         = useState<EntryType>('novedad');
+  const [tipo,         setTipo]         = useState<EntryType>(tipoInicial);
   const [grupoActivo,  setGrupoActivo]  = useState('Seguridad');
   const [etiqueta,     setEtiqueta]     = useState('INCIDENTE');
   const [gravedad,     setGravedad]     = useState<Gravedad>('ALTA');
@@ -1763,12 +1763,14 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
   empNombre: string; empleadoId: string; empresaSesion: string; isAdmin: boolean; onBack?: () => void; onLogout: () => void;
 }) {
   const [showNueva,  setShowNueva]  = useState(false);
+  const [tipoNueva,  setTipoNueva]  = useState<EntryType>('novedad');
   const [showAcceso, setShowAcceso] = useState(false);
   const [entries, setEntries] = useState<LibroEntry[]>([]);
   const [errorLibro, setErrorLibro] = useState('');
   const [dia, setDia] = useState<Date | null>(null);
   const [filtro, setFiltro] = useState<'todas' | 'novedad' | 'acceso' | 'ronda' | 'visita' | 'sos'>('todas');
   const [guardandoRelevo, setGuardandoRelevo] = useState(false);
+  const [marcandoRonda, setMarcandoRonda] = useState(false);
   const [consignas, setConsignas] = useState<ObjetivoConsigna[]>([]);
   const [lecturas, setLecturas] = useState<ConsignaLectura[]>([]);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -1844,6 +1846,53 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
 
   const leidasSet = new Set(lecturas.map(l => l.consignaId));
   const consignasPendientes = consignas.filter(c => !leidasSet.has(c.id));
+
+  const abrirNueva = (tipo: EntryType = 'novedad') => {
+    setTipoNueva(tipo);
+    setShowNueva(true);
+  };
+
+  const marcarPuntoRonda = async (marca: MarcaCircuitoPayload) => {
+    if (!empresaId) {
+      alert('Este objetivo no tiene empresa. No se puede registrar.');
+      return;
+    }
+    setMarcandoRonda(true);
+    try {
+      await addDoc(collection(db, 'libro_guardia'), {
+        objectiveId: objetivo.id,
+        empresaId,
+        clientId: turno?.clientId || objetivo.clientId || '',
+        objetivoNombre: objetivo.name || turno?.objectiveName || '',
+        clientName: objetivo.clientName || turno?.clientName || '',
+        shiftId: turno?.id || '',
+        employeeId: empleadoId || auth.currentUser?.uid || '',
+        empleadoUid: auth.currentUser?.uid || '',
+        empleadoNombre: empNombre,
+        origen: 'LIBRO_GUARDIA',
+        createdAt: serverTimestamp(),
+        type: 'ronda',
+        etiqueta: 'RONDA',
+        gravedad: 'BAJA' as Gravedad,
+        text: marca.text,
+        rondaId: marca.rondaId,
+        rondaNombre: marca.rondaNombre,
+        puntoRondaId: marca.punto.id,
+        puntoRondaNombre: marca.punto.nombre,
+        rondaVueltaId: marca.rondaVueltaId,
+        validacion: marca.validacion,
+        canal: marca.canal,
+        ...(marca.distanciaM != null && { distanciaM: marca.distanciaM }),
+        ...(marca.lat != null && marca.lng != null && { lat: marca.lat, lng: marca.lng }),
+      });
+      setDia(null);
+      setTimeout(() => feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), 80);
+    } catch (e: any) {
+      alert('Error al marcar el punto: ' + (e?.message || e));
+    } finally {
+      setMarcandoRonda(false);
+    }
+  };
 
   const marcarConsignaLeida = async (consigna: ObjetivoConsigna) => {
     const uid = auth.currentUser?.uid;
@@ -2079,37 +2128,104 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
           </section>
         )}
 
-        {visibles.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center mb-3">
-              <Bell size={24} className="text-slate-300" strokeWidth={1.5} />
+        {filtro === 'ronda' && empresaId && (
+          <section className="space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <p className="text-[10px] font-black uppercase tracking-widest text-violet-600">
+                Circuito del objetivo
+              </p>
+              <p className="text-[10px] font-medium text-slate-400">
+                Acá marcás puntos; abajo quedan las marcas del turno
+              </p>
             </div>
-            <p className="text-slate-400 text-sm font-medium">{entries.length === 0 ? (dia ? 'Sin entradas en este día' : 'Sin entradas en el turno') : 'Nada con este filtro'}</p>
-            <p className="text-slate-300 text-xs mt-1">{entries.length === 0 ? 'Registrá la primera novedad del turno' : 'Probá otro tipo de registro'}</p>
+            <MarcarCircuitoRonda
+              empresaId={empresaId}
+              objectiveId={objetivo.id}
+              busy={marcandoRonda}
+              onMarcar={marcarPuntoRonda}
+              employeeId={empleadoId || auth.currentUser?.uid || ''}
+              empleadoNombre={empNombre}
+              shiftId={turno?.id || ''}
+            />
+          </section>
+        )}
+
+        {visibles.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-14 text-center">
+            <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center mb-3 ${filtro === 'ronda' ? 'bg-violet-50 border-violet-100' : 'bg-slate-100 border-slate-200'}`}>
+              {filtro === 'ronda'
+                ? <Navigation size={24} className="text-violet-400" strokeWidth={1.5} />
+                : <Bell size={24} className="text-slate-300" strokeWidth={1.5} />}
+            </div>
+            <p className="text-slate-500 text-sm font-bold">
+              {filtro === 'ronda'
+                ? 'Todavía no hay marcas de ronda'
+                : entries.length === 0
+                  ? (dia ? 'Sin entradas en este día' : 'Sin entradas en el turno')
+                  : 'Nada con este filtro'}
+            </p>
+            <p className="text-slate-400 text-xs mt-1 max-w-xs">
+              {filtro === 'ronda'
+                ? 'Usá el circuito de arriba (GPS, QR o track) para registrar el primer punto.'
+                : entries.length === 0
+                  ? 'Registrá la primera novedad del turno'
+                  : 'Probá otro tipo de registro'}
+            </p>
+            {filtro === 'ronda' ? (
+              <button
+                type="button"
+                onClick={() => abrirNueva('ronda')}
+                className="mt-4 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-xs font-black shadow-sm active:scale-95"
+              >
+                Ronda libre / con nota
+              </button>
+            ) : entries.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => abrirNueva('novedad')}
+                className="mt-4 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-black shadow-sm active:scale-95"
+              >
+                Nueva novedad
+              </button>
+            ) : null}
           </div>
         ) : visibles.map(e => <EntradaCard key={e.id} entry={e} isAdmin={isAdmin} onCerrarIncidente={cerrarIncidente} />)}
       </div>
 
       {/* FABs */}
       <div className="fixed bottom-6 inset-x-0 flex justify-center z-40 pointer-events-none">
-        <div className="flex items-center gap-3 pointer-events-auto">
+        <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto px-3">
           <button onClick={() => setShowAcceso(true)}
             aria-label="Registrar ingreso o egreso de persona autorizada"
-            className="flex items-center gap-2 px-5 py-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-black text-sm shadow-lg shadow-slate-200/60 transition-all active:scale-95 hover:bg-slate-50">
-            <UserCheck size={17} className="text-indigo-500" aria-hidden="true"/> Ingreso / Egreso
+            className="flex items-center gap-2 px-4 py-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-black text-sm shadow-lg shadow-slate-200/60 transition-all active:scale-95 hover:bg-slate-50">
+            <UserCheck size={17} className="text-indigo-500" aria-hidden="true"/> Acceso
           </button>
-          <button onClick={() => setShowNueva(true)}
+          <button onClick={() => { setFiltro('ronda'); feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            aria-label="Ir a rondas y marcar circuito"
+            className={`flex items-center gap-2 px-4 py-3.5 rounded-xl font-black text-sm shadow-lg transition-all active:scale-95 ${filtro === 'ronda' ? 'bg-violet-700 text-white shadow-violet-500/25' : 'bg-violet-600 hover:bg-violet-700 text-white shadow-violet-500/25'}`}>
+            <Navigation size={17} aria-hidden="true"/> Ronda
+          </button>
+          <button onClick={() => abrirNueva('novedad')}
             aria-label="Agregar nueva novedad al libro de guardia"
-            className="flex items-center gap-2 px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-lg shadow-indigo-500/25 transition-all active:scale-95">
-            <Plus size={18} aria-hidden="true"/> Nueva novedad
+            className="flex items-center gap-2 px-4 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-lg shadow-indigo-500/25 transition-all active:scale-95">
+            <Plus size={18} aria-hidden="true"/> Nueva
           </button>
         </div>
       </div>
 
       {showNueva && (
-        <NuevaEntradaPanel onClose={() => setShowNueva(false)}
+        <NuevaEntradaPanel
+          key={`nueva-${tipoNueva}`}
+          onClose={() => setShowNueva(false)}
           onSave={() => { setShowNueva(false); setDia(null); setTimeout(() => feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), 100); }}
-          empleadoNombre={empNombre} empleadoId={empleadoId} empresaId={empresaId} objectiveId={objetivo.id} turno={turno} objetivo={objetivo} />
+          empleadoNombre={empNombre}
+          empleadoId={empleadoId}
+          empresaId={empresaId}
+          objectiveId={objetivo.id}
+          turno={turno}
+          objetivo={objetivo}
+          tipoInicial={tipoNueva}
+        />
       )}
       {showAcceso && (
         <AccesoRapidoPanel onClose={() => setShowAcceso(false)}
