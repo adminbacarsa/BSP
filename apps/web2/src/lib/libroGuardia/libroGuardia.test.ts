@@ -4,12 +4,13 @@ import {
   abreIncidenteLibro,
   alertaCentroControl,
   elegirTurnoActivo,
+  empresaDelObjetivo,
+  esSesionAdminLibro,
   estadoEnObjetivo,
   quienesAdentro,
   rangoLibro,
-  textoRelevo,
-  empresaDelObjetivo,
   rutaArchivoLibro,
+  textoRelevo,
 } from '@/lib/libroGuardia/libroGuardia';
 
 const noche = {
@@ -93,4 +94,34 @@ test('el relevo nombra a quien sigue adentro', () => {
   assert.match(texto, /Ana Pérez/);
   assert.match(texto, /García/);
   assert.match(texto, /1 consigna/);
+});
+
+test('admin con UID mal vinculado a un empleado sigue en modo selector', () => {
+  assert.equal(esSesionAdminLibro({
+    inSystemUsers: true,
+    inEmpleados: true,
+    tokenRole: 'ADMIN',
+  }), true);
+  assert.equal(esSesionAdminLibro({
+    inSystemUsers: false,
+    inEmpleados: true,
+    tokenRole: 'SUPER_ADMIN',
+  }), true);
+  assert.equal(esSesionAdminLibro({
+    inSystemUsers: false,
+    inEmpleados: true,
+    tokenType: 'ADMIN',
+  }), true);
+});
+
+test('guardia sin claims de staff abre como empleado', () => {
+  assert.equal(esSesionAdminLibro({
+    inSystemUsers: false,
+    inEmpleados: true,
+    tokenRole: 'EMPLOYEE',
+  }), false);
+  assert.equal(esSesionAdminLibro({
+    inSystemUsers: false,
+    inEmpleados: false,
+  }), true);
 });

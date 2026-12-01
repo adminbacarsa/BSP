@@ -188,3 +188,57 @@ export function textoRelevo(input: {
     : 'consignas leídas por este usuario';
   return `Relevo de ${input.autor}. Adentro: ${adentro}. Incidentes: ${incidentes}. ${consignas}.`;
 }
+
+const ROLES_STAFF_LIBRO = new Set([
+  'ADMIN',
+  'SUPERADMIN',
+  'SUPER_ADMIN',
+  'SP',
+  'MANAGER',
+  'SCHEDULER',
+  'SUPERVISOR',
+  'OPERATOR',
+  'OPERADOR',
+  'OPERADOR_CC',
+  'HR_MANAGER',
+  'HRMANAGER',
+  'ADMIN_EMPRESA',
+  'ADMIN_PRUEBA',
+  'ADMIN_CAPACITACION',
+  'SEGP',
+  'SOPORTE',
+  'PLANIFICACION',
+  'PLANIFICADOR',
+  'RRHH',
+  'SUPERVISION',
+]);
+
+const ROLES_EMPLEADO_LIBRO = new Set(['EMPLOYEE', 'EMPLEADO', 'GUARDIA']);
+
+function normalizarRolLibro(role: unknown): string {
+  return String(role ?? '').trim().toUpperCase().replace(/\s+/g, '_');
+}
+
+/**
+ * Quién abre el Libro en modo selector (ops/admin) vs guardia con turno.
+ * Claims o system_users ganan aunque el mismo UID esté mal vinculado a un empleado.
+ */
+export function esSesionAdminLibro(input: {
+  inSystemUsers: boolean;
+  inEmpleados: boolean;
+  tokenRole?: string | null;
+  tokenType?: string | null;
+  systemRole?: string | null;
+}): boolean {
+  const tokenRole = normalizarRolLibro(input.tokenRole);
+  const tokenType = normalizarRolLibro(input.tokenType);
+  const systemRole = normalizarRolLibro(input.systemRole);
+
+  if (input.inSystemUsers) return true;
+  if (ROLES_STAFF_LIBRO.has(tokenRole) || ROLES_STAFF_LIBRO.has(systemRole)) return true;
+  if (tokenType === 'ADMIN' || tokenType === 'SYSTEM' || tokenType === 'STAFF') return true;
+  if (tokenRole.includes('ADMIN') || systemRole.includes('ADMIN')) return true;
+  if (ROLES_EMPLEADO_LIBRO.has(tokenRole) || ROLES_EMPLEADO_LIBRO.has(tokenType)) return false;
+  if (!input.inEmpleados) return true;
+  return false;
+}

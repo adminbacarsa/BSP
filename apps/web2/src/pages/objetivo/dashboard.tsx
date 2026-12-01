@@ -13,13 +13,14 @@ import {
   alertaCentroControl,
   claveAcceso,
   elegirTurnoActivo,
+  empresaDelObjetivo,
+  esSesionAdminLibro,
   estadoEnObjetivo,
   fechaDe,
   quienesAdentro,
   rangoLibro,
   rutaArchivoLibro,
   textoRelevo,
-  empresaDelObjetivo,
   type TurnoLibro,
 } from '@/lib/libroGuardia/libroGuardia';
 import MarcarCircuitoRonda, {
@@ -2118,7 +2119,14 @@ export default function ObjetivoPortal() {
   const init = async (uid: string) => {
     setLoadingInit(true);
     try {
-      let inSystemUsers = false; let adminName = ''; let empresaFiltro = ''; let verTodas = false;
+      let inSystemUsers = false;
+      let adminName = '';
+      let empresaFiltro = '';
+      let verTodas = false;
+      let systemRole = '';
+      let tokenRole: string | null = null;
+      let tokenType: string | null = null;
+
       try {
         const s = await getDoc(doc(db, 'system_users', uid));
         if (s.exists()) {
@@ -2126,16 +2134,23 @@ export default function ObjetivoPortal() {
           const d = s.data();
           adminName = [d.firstName, d.lastName].filter(Boolean).join(' ') || d.displayName || d.email || '';
           empresaFiltro = String(d.empresaId || '');
-          const role = String(d.role || '').toUpperCase();
-          verTodas = d.allEmpresas === true || role === 'SUPERADMIN' || role === 'SUPER_ADMIN';
+          systemRole = String(d.role || '');
+          const role = systemRole.toUpperCase();
+          verTodas = d.allEmpresas === true || role === 'SUPERADMIN' || role === 'SUPER_ADMIN' || role === 'SP';
         }
-      } catch { /* ignorar */ }
+      } catch { /* sin ficha system_users: se decide por claims */ }
+
       try {
-        const token = await auth.currentUser?.getIdTokenResult();
+        const token = await auth.currentUser?.getIdTokenResult(true);
+        tokenRole = typeof token?.claims?.role === 'string' ? token.claims.role : null;
+        tokenType = typeof token?.claims?.type === 'string' ? token.claims.type : null;
         if (token?.claims?.allEmpresas === true) verTodas = true;
         if (!empresaFiltro && typeof token?.claims?.empresaId === 'string') empresaFiltro = token.claims.empresaId;
       } catch { /* el libro igual abre */ }
-      let inEmpleados = false; let empName = ''; let empDocId = '';
+
+      let inEmpleados = false;
+      let empName = '';
+      let empDocId = '';
       const empSnap = await getDocs(query(collection(db, 'empleados'), where('uid', '==', uid)));
       if (!empSnap.empty) {
         inEmpleados = true;
@@ -2144,9 +2159,21 @@ export default function ObjetivoPortal() {
         empName = [d.firstName, d.lastName].filter(Boolean).join(' ');
         if (!empresaFiltro) empresaFiltro = String(d.empresaId || '');
       }
-      setEmpleadoId(empDocId);
+
+      const admin = esSesionAdminLibro({
+        inSystemUsers,
+        inEmpleados,
+        tokenRole,
+        tokenType,
+        systemRole,
+      });
+
+      setIsAdmin(admin);
+      setEmpleadoId(admin ? '' : empDocId);
       setEmpresaSesion(verTodas ? '' : empresaFiltro);
-      if (inEmpleados && empresaFiltro) {
+
+      // Solo sellar claim de empresa para guardias reales; un admin mal vinculado no hereda el empleado.
+      if (!admin && inEmpleados && empresaFiltro) {
         try {
           const tokenNow = await auth.currentUser?.getIdTokenResult();
           if (tokenNow?.claims?.empresaId !== empresaFiltro) {
@@ -2158,14 +2185,15 @@ export default function ObjetivoPortal() {
           console.warn('No se pudo sellar la empresa en el token del guardia', err);
         }
       }
-      const admin = inSystemUsers || !inEmpleados;
-      setIsAdmin(admin);
+
       if (admin) {
         setEmpNombre(adminName || auth.currentUser?.email || 'Admin');
         if (!verTodas && !empresaFiltro) setClientes([]);
         else await loadAllObjetivos(verTodas ? '' : empresaFiltro);
+      } else {
+        setEmpNombre(empName || fireUser?.email || 'Guardia');
+        await loadTurnoActivo(empDocId, uid);
       }
-      else { setEmpNombre(empName || fireUser?.email || 'Guardia'); await loadTurnoActivo(empDocId, uid); }
     } catch (e) { console.error('Error init:', e); } finally { setLoadingInit(false); }
   };
 
