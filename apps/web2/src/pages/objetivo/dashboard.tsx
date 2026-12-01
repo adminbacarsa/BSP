@@ -26,9 +26,7 @@ import {
   type TurnoLibro,
 } from '@/lib/libroGuardia/libroGuardia';
 import { SUPERADMIN_EMPRESA_STORAGE_KEY } from '@/lib/multiempresa';
-import MarcarCircuitoRonda, {
-  type MarcaCircuitoPayload,
-} from '@/components/objetivo/MarcarCircuitoRonda';
+import LibroRondasMonitor from '@/components/objetivo/LibroRondasMonitor';
 import {
   ShieldCheck, LogOut, Mic, MicOff, Camera, Image as ImageIcon,
   AlertTriangle, ArrowRightCircle, ArrowLeftCircle, Navigation,
@@ -36,8 +34,56 @@ import {
   ChevronLeft, ChevronRight, Search, Building2, MapPin, Plus,
   Activity, Lock, Mail, Eye, EyeOff, AlertCircle, Tag, Zap,
   UserCheck, Car, UserX, ScanLine, ShieldAlert, ShieldOff, Trash2,
-  Upload, Download
+  Upload, Download, Moon, Sun,
 } from 'lucide-react';
+import { applyTheme } from '@/lib/themeManager';
+
+const LIBRO_SHELL =
+  'min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-indigo-50/50 dark:from-slate-950 dark:via-slate-900 dark:to-indigo-950/30 text-slate-800 dark:text-slate-100';
+const LIBRO_TOPBAR =
+  'bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-700/80 shadow-sm';
+const LIBRO_CARD =
+  'bg-white/95 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl shadow-sm dark:shadow-none';
+const LIBRO_CHIP_IDLE =
+  'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-600';
+const LIBRO_INPUT =
+  'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-100 placeholder:text-slate-400';
+
+function useLibroOscuro() {
+  const [oscuro, setOscuro] = useState(false);
+  useEffect(() => {
+    const sync = () => setOscuro(document.documentElement.classList.contains('dark'));
+    sync();
+    const onTheme = () => sync();
+    window.addEventListener('cosp:theme', onTheme as EventListener);
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener?.('change', sync);
+    return () => {
+      window.removeEventListener('cosp:theme', onTheme as EventListener);
+      mq.removeEventListener?.('change', sync);
+    };
+  }, []);
+  const toggle = () => {
+    const next = oscuro ? 'light' : 'dark';
+    applyTheme(next);
+    setOscuro(next === 'dark');
+  };
+  return { oscuro, toggle };
+}
+
+function LibroTemaToggle({ oscuro, onToggle }: { oscuro: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={oscuro ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+      title={oscuro ? 'Modo claro' : 'Modo oscuro'}
+      className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-500 dark:text-amber-300 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm"
+    >
+      {oscuro ? <Sun size={15} /> : <Moon size={15} />}
+    </button>
+  );
+}
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -51,6 +97,7 @@ interface LibroEntry {
   gravedad?: Gravedad;
   text?: string;
   rondaId?: string;
+  rondaNombre?: string;
   puntoRondaId?: string;
   puntoRondaNombre?: string;
   rondaVueltaId?: string;
@@ -290,31 +337,33 @@ function LoginScreen({ onLogin }: { onLogin: (u: User) => void }) {
     } finally { setBusy(false); }
   };
 
+  const { oscuro, toggle } = useLibroOscuro();
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* Panel izquierdo — branding (solo desktop) */}
-      <div className="hidden lg:flex w-[45%] bg-indigo-600 flex-col justify-between p-12 relative overflow-hidden">
+    <div className={`${LIBRO_SHELL} flex`}>
+      <div className="hidden lg:flex w-[45%] bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-700 flex-col justify-between p-12 relative overflow-hidden">
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <div className="absolute -top-24 -left-24 w-96 h-96 bg-white/5 rounded-full" />
-          <div className="absolute bottom-0 right-0 w-80 h-80 bg-indigo-500/40 rounded-full translate-x-1/3 translate-y-1/3" />
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-indigo-500/20 rounded-full" />
+          <div className="absolute bottom-0 right-0 w-80 h-80 bg-indigo-400/30 rounded-full translate-x-1/3 translate-y-1/3" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-violet-500/20 rounded-full" />
         </div>
-        <div className="relative z-10 flex items-center gap-3">
-          <div className="w-10 h-10 bg-white/10 border border-white/20 rounded-xl flex items-center justify-center">
-            <ShieldCheck size={22} className="text-white" />
-          </div>
-          <div>
-            <span className="text-white font-black text-lg tracking-tight">COSP V 1.0</span>
-            <p className="text-indigo-200 text-[11px] font-medium">Seguridad Privada</p>
-            <p className="text-indigo-300 text-[10px] font-medium">Grupo Bacar</p>
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 bg-white/10 border border-white/20 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-900/20">
+              <ShieldCheck size={22} className="text-white" />
+            </div>
+            <div>
+              <span className="text-white font-black text-lg tracking-tight">COSP V 1.0</span>
+              <p className="text-indigo-200 text-[11px] font-medium">Seguridad Privada · Grupo Bacar</p>
+            </div>
           </div>
         </div>
         <div className="relative z-10">
+          <p className="text-indigo-200 text-[11px] font-black uppercase tracking-[0.2em] mb-3">Centro de comando</p>
           <h2 className="text-white text-4xl font-black leading-tight tracking-tight mb-4">
             Libro de<br />Guardia<br />Digital
           </h2>
-          <p className="text-indigo-200 text-sm font-medium leading-relaxed max-w-xs">
-            Registro operativo de novedades, ingresos y eventos por objetivo de seguridad.
+          <p className="text-indigo-100/90 text-sm font-medium leading-relaxed max-w-xs">
+            Novedades, accesos, rondas y SOS por objetivo — pensado para el puesto y la supervisión.
           </p>
         </div>
         <div className="relative z-10">
@@ -324,57 +373,60 @@ function LoginScreen({ onLogin }: { onLogin: (u: User) => void }) {
         </div>
       </div>
 
-      {/* Panel derecho — formulario */}
-      <div className="flex-1 flex items-center justify-center p-6">
+      <div className="flex-1 flex items-center justify-center p-6 relative">
+        <div className="absolute top-4 right-4">
+          <LibroTemaToggle oscuro={oscuro} onToggle={toggle} />
+        </div>
         <div className="w-full max-w-sm">
-          {/* Logo mobile */}
           <div className="flex lg:hidden flex-col items-center mb-10">
-            <div className="w-12 h-12 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20 mb-3">
-              <ShieldCheck size={26} className="text-white" />
+            <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/30 mb-3">
+              <ShieldCheck size={28} className="text-white" />
             </div>
-            <h1 className="text-xl font-black text-slate-900 tracking-tight">Libro de Guardia</h1>
-            <p className="text-[11px] text-slate-500 font-medium">COSP V1.0 · Grupo Bacar</p>
+            <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Libro de Guardia</h1>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">COSP V1.0 · Grupo Bacar</p>
           </div>
 
-          <div className="mb-8">
-            <h2 className="text-2xl font-black text-slate-900 tracking-tight">Bienvenido</h2>
-            <p className="text-sm text-slate-500 font-medium mt-1">Ingresá con tu cuenta de acceso</p>
+          <div className={`${LIBRO_CARD} p-6 mb-2`}>
+            <div className="mb-6">
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Bienvenido</h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mt-1">Ingresá con tu cuenta de acceso</p>
+            </div>
+
+            {err && (
+              <div className="mb-5 p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl text-xs font-bold flex items-center gap-2">
+                <AlertCircle size={16} className="shrink-0" /> {err}
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">Email</label>
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-3 text-slate-400" size={16} />
+                  <input type="email" value={email} onChange={e => setEmail(e.target.value)}
+                    className={`w-full pl-10 pr-4 py-3 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm ${LIBRO_INPUT}`}
+                    placeholder="correo@empresa.com" required autoCapitalize="none" autoCorrect="off" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">Contraseña</label>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-3 text-slate-400" size={16} />
+                  <input type={showPass ? 'text' : 'password'} value={pass} onChange={e => setPass(e.target.value)}
+                    className={`w-full pl-10 pr-10 py-3 border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm ${LIBRO_INPUT}`}
+                    placeholder="••••••••" required />
+                  <button type="button" onClick={() => setShowPass(p => !p)}
+                    className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors">
+                    {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+              <button type="submit" disabled={busy}
+                className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-black py-3.5 rounded-xl shadow-lg shadow-indigo-500/25 transition-all flex items-center justify-center gap-2 text-sm tracking-wide mt-2 active:scale-[0.99]">
+                {busy ? <Loader2 size={18} className="animate-spin" /> : 'INGRESAR'}
+              </button>
+            </form>
           </div>
-
-          {err && (
-            <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold flex items-center gap-2">
-              <AlertCircle size={16} className="shrink-0" /> {err}
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Email</label>
-              <div className="relative">
-                <Mail className="absolute left-3.5 top-3 text-slate-400" size={16} />
-                <input type="email" value={email} onChange={e => setEmail(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm"
-                  placeholder="correo@empresa.com" required autoCapitalize="none" autoCorrect="off" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Contraseña</label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-3 text-slate-400" size={16} />
-                <input type={showPass ? 'text' : 'password'} value={pass} onChange={e => setPass(e.target.value)}
-                  className="w-full pl-10 pr-10 py-3 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm"
-                  placeholder="••••••••" required />
-                <button type="button" onClick={() => setShowPass(p => !p)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 transition-colors">
-                  {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-            <button type="submit" disabled={busy}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-black py-3.5 rounded-xl shadow-lg shadow-indigo-500/20 hover:shadow-indigo-500/30 transition-all flex items-center justify-center gap-2 text-sm tracking-wide mt-2">
-              {busy ? <Loader2 size={18} className="animate-spin" /> : 'INGRESAR'}
-            </button>
-          </form>
         </div>
       </div>
     </div>
@@ -384,18 +436,24 @@ function LoginScreen({ onLogin }: { onLogin: (u: User) => void }) {
 // ─── Sin turno activo ─────────────────────────────────────────────────────────
 
 function SinTurno({ nombre, onLogout }: { nombre: string; onLogout: () => void }) {
+  const { oscuro, toggle } = useLibroOscuro();
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-6 text-center">
-      <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mb-4">
-        <AlertTriangle size={28} className="text-amber-500" />
+    <div className={`${LIBRO_SHELL} flex flex-col items-center justify-center px-6 text-center relative`}>
+      <div className="absolute top-4 right-4">
+        <LibroTemaToggle oscuro={oscuro} onToggle={toggle} />
       </div>
-      <h2 className="text-slate-800 font-black text-lg">Hola, {nombre}</h2>
-      <p className="text-slate-500 text-sm mt-2 max-w-xs">No tenés ningún turno activo asignado para hoy.</p>
-      <p className="text-slate-400 text-xs mt-1">Contactá con operaciones si crees que es un error.</p>
-      <button onClick={onLogout}
-        className="mt-6 flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 text-sm font-medium hover:bg-slate-50 transition-colors shadow-sm">
-        <LogOut size={15} /> Cerrar sesión
-      </button>
+      <div className={`${LIBRO_CARD} p-8 max-w-sm w-full`}>
+        <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-center mb-4 mx-auto">
+          <AlertTriangle size={28} className="text-amber-500" />
+        </div>
+        <h2 className="text-slate-800 dark:text-white font-black text-lg">Hola, {nombre}</h2>
+        <p className="text-slate-500 dark:text-slate-400 text-sm mt-2">No tenés ningún turno activo asignado para hoy.</p>
+        <p className="text-slate-400 dark:text-slate-500 text-xs mt-1">Contactá con operaciones si crees que es un error.</p>
+        <button onClick={onLogout}
+          className="mt-6 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm">
+          <LogOut size={15} /> Cerrar sesión
+        </button>
+      </div>
     </div>
   );
 }
@@ -413,34 +471,40 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre, empresaActiva,
 }) {
   const [search,        setSearch]        = useState('');
   const [clienteActivo, setClienteActivo] = useState<ClienteConObjetivos | null>(null);
+  const { oscuro, toggle } = useLibroOscuro();
   const variasEmpresas = new Set(clientes.map(c => String(c.empresaId || '').trim()).filter(Boolean)).size > 1
     || empresasOpciones.length > 1;
 
   if (!clienteActivo) {
     const filtered = clientes.filter(c => !search || c.name.toLowerCase().includes(search.toLowerCase()));
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        <div className="bg-white border-b border-slate-200 px-4 pt-5 pb-4 shadow-sm flex-shrink-0">
-          <div className="flex items-center justify-between mb-1">
+      <div className={`${LIBRO_SHELL} flex flex-col`}>
+        <div className={`${LIBRO_TOPBAR} px-4 pt-5 pb-4 flex-shrink-0`}>
+          <div className="flex items-center justify-between mb-1 gap-2">
             <div className="flex items-center gap-2">
-              <ShieldCheck size={18} className="text-indigo-600" strokeWidth={1.5} />
-              <span className="text-indigo-600 text-xs font-black uppercase tracking-widest">Libro de Guardia</span>
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-500/30">
+                <ShieldCheck size={18} className="text-white" strokeWidth={1.5} />
+              </div>
+              <span className="text-indigo-600 dark:text-indigo-300 text-xs font-black uppercase tracking-widest">Libro de Guardia</span>
             </div>
-            <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-500 font-medium bg-white hover:bg-slate-50 transition-colors">
-              <LogOut size={12} /> Salir
-            </button>
+            <div className="flex items-center gap-2">
+              <LibroTemaToggle oscuro={oscuro} onToggle={toggle} />
+              <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 text-xs text-slate-500 dark:text-slate-300 font-medium bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+                <LogOut size={12} /> Salir
+              </button>
+            </div>
           </div>
-          <h1 className="text-slate-800 font-black text-lg mt-2">Clientes</h1>
-          <p className="text-slate-400 text-xs">Admin · {nombre}</p>
+          <h1 className="text-slate-800 dark:text-white font-black text-lg mt-3">Clientes</h1>
+          <p className="text-slate-400 dark:text-slate-500 text-xs">Admin · {nombre}</p>
           <div className="mt-2 flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-100 text-indigo-700 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
               Empresa · {etiquetaEmpresaLibro(empresaActiva)}
             </span>
             {onChangeEmpresa && empresasOpciones.length > 1 && (
               <select
                 value={empresaActiva}
                 onChange={(e) => onChangeEmpresa(e.target.value)}
-                className="text-[11px] font-bold text-slate-600 bg-white border border-slate-200 rounded-lg px-2 py-1 outline-none"
+                className={`text-[11px] font-bold rounded-lg px-2 py-1 outline-none border ${LIBRO_INPUT}`}
                 aria-label="Cambiar empresa del Libro"
               >
                 {empresasOpciones.map((e) => (
@@ -450,34 +514,34 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre, empresaActiva,
             )}
           </div>
         </div>
-        <div className="px-4 py-3 bg-white border-b border-slate-100 flex-shrink-0">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+        <div className="px-4 py-3 flex-shrink-0">
+          <div className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl border shadow-sm ${LIBRO_INPUT}`}>
             <Search size={14} className="text-slate-400 flex-shrink-0" />
             <input type="text" placeholder="Buscar cliente..." value={search} onChange={e => setSearch(e.target.value)}
-              className="flex-1 bg-transparent text-sm text-slate-700 placeholder-slate-400 outline-none" />
+              className="flex-1 bg-transparent text-sm outline-none" />
             {search && <button onClick={() => setSearch('')}><X size={13} className="text-slate-400" /></button>}
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-2">
+        <div className="flex-1 overflow-y-auto px-4 pb-6 flex flex-col gap-2.5">
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
-              <Building2 size={28} className="text-slate-300 mb-2" strokeWidth={1.5} />
-              <p className="text-slate-400 text-sm">Sin clientes en {etiquetaEmpresaLibro(empresaActiva)}</p>
+              <Building2 size={28} className="text-slate-300 dark:text-slate-600 mb-2" strokeWidth={1.5} />
+              <p className="text-slate-400 dark:text-slate-500 text-sm">Sin clientes en {etiquetaEmpresaLibro(empresaActiva)}</p>
             </div>
           ) : filtered.map(cliente => (
             <button key={cliente.id} onClick={() => { setSearch(''); setClienteActivo(cliente); }}
-              className="w-full text-left bg-white border border-slate-200 rounded-xl px-4 py-3.5 flex items-center gap-3 hover:border-indigo-300 hover:bg-indigo-50/30 transition-all shadow-sm">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0">
-                <Building2 size={18} className="text-indigo-500" strokeWidth={1.5} />
+              className={`w-full text-left ${LIBRO_CARD} px-4 py-3.5 flex items-center gap-3 hover:border-indigo-300 dark:hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 transition-all active:scale-[0.99]`}>
+              <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-800 flex items-center justify-center flex-shrink-0">
+                <Building2 size={18} className="text-indigo-500 dark:text-indigo-300" strokeWidth={1.5} />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-slate-800 text-sm font-bold truncate">{cliente.name}</p>
-                <p className="text-slate-400 text-xs mt-0.5">
+                <p className="text-slate-800 dark:text-slate-100 text-sm font-bold truncate">{cliente.name}</p>
+                <p className="text-slate-400 dark:text-slate-500 text-xs mt-0.5">
                   {cliente.objetivos.length} objetivo{cliente.objetivos.length !== 1 ? 's' : ''}
                   {variasEmpresas && cliente.empresaId ? ` · ${etiquetaEmpresaLibro(cliente.empresaId)}` : ''}
                 </p>
               </div>
-              <ChevronRight size={16} className="text-slate-300 flex-shrink-0" />
+              <ChevronRight size={16} className="text-slate-300 dark:text-slate-600 flex-shrink-0" />
             </button>
           ))}
         </div>
@@ -487,51 +551,54 @@ function SelectorObjetivo({ clientes, onSelect, onLogout, nombre, empresaActiva,
 
   const objFiltered = clienteActivo.objetivos.filter(o => !search || o.name.toLowerCase().includes(search.toLowerCase()));
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      <div className="bg-white border-b border-slate-200 px-4 pt-4 pb-4 shadow-sm flex-shrink-0">
-        <div className="flex items-center justify-between mb-3">
-          <button onClick={() => { setClienteActivo(null); setSearch(''); }} className="flex items-center gap-1.5 text-indigo-600 text-sm font-bold">
+    <div className={`${LIBRO_SHELL} flex flex-col`}>
+      <div className={`${LIBRO_TOPBAR} px-4 pt-4 pb-4 flex-shrink-0`}>
+        <div className="flex items-center justify-between mb-3 gap-2">
+          <button onClick={() => { setClienteActivo(null); setSearch(''); }} className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-300 text-sm font-bold">
             <ChevronLeft size={16} /> Clientes
           </button>
-          <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-500 font-medium bg-white hover:bg-slate-50 transition-colors">
-            <LogOut size={12} /> Salir
-          </button>
+          <div className="flex items-center gap-2">
+            <LibroTemaToggle oscuro={oscuro} onToggle={toggle} />
+            <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 text-xs text-slate-500 dark:text-slate-300 font-medium bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+              <LogOut size={12} /> Salir
+            </button>
+          </div>
         </div>
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center flex-shrink-0">
-            <Building2 size={18} className="text-indigo-500" strokeWidth={1.5} />
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-800 flex items-center justify-center flex-shrink-0">
+            <Building2 size={18} className="text-indigo-500 dark:text-indigo-300" strokeWidth={1.5} />
           </div>
           <div>
-            <h1 className="text-slate-800 font-black text-base leading-tight">{clienteActivo.name}</h1>
-            <p className="text-slate-400 text-xs">{clienteActivo.objetivos.length} objetivo{clienteActivo.objetivos.length !== 1 ? 's' : ''}</p>
+            <h1 className="text-slate-800 dark:text-white font-black text-base leading-tight">{clienteActivo.name}</h1>
+            <p className="text-slate-400 dark:text-slate-500 text-xs">{clienteActivo.objetivos.length} objetivo{clienteActivo.objetivos.length !== 1 ? 's' : ''}</p>
           </div>
         </div>
       </div>
-      <div className="px-4 py-3 bg-white border-b border-slate-100 flex-shrink-0">
-        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+      <div className="px-4 py-3 flex-shrink-0">
+        <div className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl border shadow-sm ${LIBRO_INPUT}`}>
           <Search size={14} className="text-slate-400 flex-shrink-0" />
           <input type="text" placeholder="Buscar objetivo..." value={search} onChange={e => setSearch(e.target.value)}
-            className="flex-1 bg-transparent text-sm text-slate-700 placeholder-slate-400 outline-none" />
+            className="flex-1 bg-transparent text-sm outline-none" />
           {search && <button onClick={() => setSearch('')}><X size={13} className="text-slate-400" /></button>}
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-2">
+      <div className="flex-1 overflow-y-auto px-4 pb-6 flex flex-col gap-2.5">
         {objFiltered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
-            <MapPin size={28} className="text-slate-300 mb-2" strokeWidth={1.5} />
-            <p className="text-slate-400 text-sm">Sin objetivos</p>
+            <MapPin size={28} className="text-slate-300 dark:text-slate-600 mb-2" strokeWidth={1.5} />
+            <p className="text-slate-400 dark:text-slate-500 text-sm">Sin objetivos</p>
           </div>
         ) : objFiltered.map(obj => (
           <button key={obj.id} onClick={() => onSelect(obj)}
-            className="w-full text-left bg-white border border-slate-200 rounded-xl px-4 py-3.5 flex items-center gap-3 hover:border-indigo-300 hover:bg-indigo-50/30 transition-all shadow-sm">
-            <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center flex-shrink-0">
-              <ShieldCheck size={18} className="text-slate-400" strokeWidth={1.5} />
+            className={`w-full text-left ${LIBRO_CARD} px-4 py-3.5 flex items-center gap-3 hover:border-indigo-300 dark:hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 transition-all active:scale-[0.99]`}>
+            <div className="w-11 h-11 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 flex items-center justify-center flex-shrink-0">
+              <ShieldCheck size={18} className="text-slate-400 dark:text-slate-300" strokeWidth={1.5} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-slate-800 text-sm font-bold truncate">{obj.name}</p>
-              {obj.address && <p className="text-slate-400 text-xs truncate mt-0.5">{obj.address}</p>}
+              <p className="text-slate-800 dark:text-slate-100 text-sm font-bold truncate">{obj.name}</p>
+              {obj.address && <p className="text-slate-400 dark:text-slate-500 text-xs truncate mt-0.5">{obj.address}</p>}
             </div>
-            <ChevronRight size={16} className="text-slate-300 flex-shrink-0" />
+            <ChevronRight size={16} className="text-slate-300 dark:text-slate-600 flex-shrink-0" />
           </button>
         ))}
       </div>
@@ -645,35 +712,6 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
     createdAt: serverTimestamp(),
   });
 
-  const handleMarcaCircuito = async (marca: MarcaCircuitoPayload) => {
-    if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar.'); return; }
-    setSaving(true);
-    try {
-      await addDoc(collection(db, 'libro_guardia'), {
-        ...baseLibroFields(),
-        type: 'ronda',
-        etiqueta: 'RONDA',
-        gravedad: 'BAJA' as Gravedad,
-        text: marca.text,
-        rondaId: marca.rondaId,
-        rondaNombre: marca.rondaNombre,
-        puntoRondaId: marca.punto.id,
-        puntoRondaNombre: marca.punto.nombre,
-        rondaVueltaId: marca.rondaVueltaId,
-        validacion: marca.validacion,
-        canal: marca.canal,
-        ...(marca.distanciaM != null && { distanciaM: marca.distanciaM }),
-        ...(marca.lat != null && marca.lng != null && { lat: marca.lat, lng: marca.lng }),
-      });
-      onSave();
-      onClose();
-    } catch (e: any) {
-      alert('Error al marcar el punto: ' + (e?.message || e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleSave = async () => {
     const descripcion = texto.trim() || transcription.trim();
     if (!empresaId) { alert('Este objetivo no tiene empresa. No se puede registrar.'); return; }
@@ -751,21 +789,21 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
   const etiquetasActivas = ETIQUETA_GRUPOS.find(g => g.grupo === grupoActivo)?.etiquetas || [];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-sm"
+    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/55 dark:bg-black/70 backdrop-blur-sm"
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="bg-white rounded-t-2xl shadow-2xl flex flex-col max-h-[96dvh]">
+      <div className="bg-white dark:bg-slate-900 rounded-t-3xl shadow-2xl flex flex-col max-h-[96dvh] border-t border-slate-200 dark:border-slate-700">
 
         {/* Handle + header */}
         <div className="flex justify-center pt-3 pb-0 cursor-pointer" onClick={onClose}>
-          <div className="w-10 h-1 rounded-full bg-slate-200" />
+          <div className="w-10 h-1 rounded-full bg-slate-200 dark:bg-slate-600" />
         </div>
         <div className="px-5 py-3 flex items-center justify-between">
           <div>
-            <h3 className="text-slate-900 font-black text-base">Nueva entrada</h3>
-            <p className="text-slate-400 text-[11px] mt-0.5">{objetivo.name}</p>
+            <h3 className="text-slate-900 dark:text-white font-black text-base">Nueva entrada</h3>
+            <p className="text-slate-400 dark:text-slate-500 text-[11px] mt-0.5">{objetivo.name}</p>
           </div>
-          <button onClick={onClose} className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center hover:bg-slate-200 transition-colors">
-            <X size={17} className="text-slate-500" />
+          <button onClick={onClose} className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
+            <X size={17} className="text-slate-500 dark:text-slate-300" />
           </button>
         </div>
 
@@ -788,17 +826,12 @@ function NuevaEntradaPanel({ onSave, onClose, empleadoNombre, empleadoId, empres
             </div>
           </div>
 
-          {tipo === 'ronda' && empresaId && (
-            <MarcarCircuitoRonda
-              empresaId={empresaId}
-              objectiveId={objectiveId}
-              busy={saving}
-              onMarcar={handleMarcaCircuito}
-              employeeId={empleadoId || auth.currentUser?.uid || ''}
-              empleadoNombre={empleadoNombre}
-              shiftId={turno?.id || ''}
-              phone={(turno as { phone?: string } | null | undefined)?.phone || ''}
-            />
+          {tipo === 'ronda' && (
+            <div className="rounded-2xl border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/30 px-3 py-3 text-[11px] text-violet-700 dark:text-violet-300 font-medium leading-snug">
+              Las rondas del circuito se marcan desde la <strong>App del guardia</strong> o por{' '}
+              <strong>WhatsApp</strong> (texto «ronda» + ubicación / QR). En el Libro solo se consultan.
+              Acá podés dejar una nota libre de ronda si hace falta.
+            </div>
           )}
 
           {/* Categoría — tabs de grupo + chips */}
@@ -1676,10 +1709,10 @@ function EntradaCard({ entry, isAdmin, onCerrarIncidente }: {
   const [imgExpanded, setImgExpanded] = useState(false);
 
   return (
-    <div className={`bg-white border border-l-4 rounded-xl shadow-sm overflow-hidden ${cfg.border} border-slate-200`}>
+    <div className={`bg-white/95 dark:bg-slate-900/90 border border-l-4 rounded-2xl shadow-sm dark:shadow-none overflow-hidden ${cfg.border} border-slate-200/90 dark:border-slate-700/80`}>
       {/* Header */}
-      <div className="px-4 py-3 flex items-center gap-2 flex-wrap">
-        <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 ${cfg.light}`}>
+      <div className="px-4 py-3 flex items-center gap-2 flex-wrap bg-slate-50/50 dark:bg-slate-950/40">
+        <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 ${cfg.light}`}>
           <Icon size={14} className={cfg.color} />
         </div>
         <span className={`text-xs font-black uppercase tracking-wider ${cfg.color}`}>{cfg.label}</span>
@@ -1692,38 +1725,38 @@ function EntradaCard({ entry, isAdmin, onCerrarIncidente }: {
           </span>
         )}
         {entry.estadoIncidente && (
-          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${entry.estadoIncidente === 'CERRADO' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
+          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${entry.estadoIncidente === 'CERRADO' ? 'text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800' : 'text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'}`}>
             {entry.estadoIncidente === 'EN_CURSO' ? 'En curso' : entry.estadoIncidente === 'CERRADO' ? 'Cerrado' : 'Abierto'}
           </span>
         )}
-        {entry.autorizado === true && <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-emerald-700 bg-emerald-50 border-emerald-200">Autorizado</span>}
+        {entry.autorizado === true && <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">Autorizado</span>}
         {entry.autorizado === false && (entry.type === 'ingreso' || entry.type === 'egreso') && (
-          <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-amber-700 bg-amber-50 border-amber-200">No autorizado</span>
+          <span className="text-[10px] font-black px-2 py-0.5 rounded-full border text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">No autorizado</span>
         )}
-        <span className="text-xs text-slate-400 ml-auto font-medium">{fmtEntryTime(entry.createdAt)}</span>
-        <span className="text-[10px] text-slate-300">{fmtEntryDate(entry.createdAt)}</span>
+        <span className="text-xs text-slate-400 dark:text-slate-500 ml-auto font-medium tabular-nums">{fmtEntryTime(entry.createdAt)}</span>
+        <span className="text-[10px] text-slate-300 dark:text-slate-600">{fmtEntryDate(entry.createdAt)}</span>
       </div>
 
       {/* Contenido */}
-      <div className="px-4 pb-3 flex flex-col gap-2.5">
+      <div className="px-4 py-3 flex flex-col gap-2.5">
         {entry.puntoRondaNombre && (
-          <p className="text-[11px] font-black uppercase text-violet-600 mb-1">
+          <p className="text-[11px] font-black uppercase text-violet-600 dark:text-violet-300">
             Punto · {entry.puntoRondaNombre}
             {entry.validacion ? ` · ${entry.validacion}` : ''}
             {entry.distanciaM != null ? ` · ${entry.distanciaM} m` : ''}
           </p>
         )}
-        {entry.text && <p className="text-sm text-slate-700 leading-relaxed">{entry.text}</p>}
-        {entry.transcription && !entry.text && <p className="text-sm text-slate-600 italic">"{entry.transcription}"</p>}
+        {entry.text && <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">{entry.text}</p>}
+        {entry.transcription && !entry.text && <p className="text-sm text-slate-600 dark:text-slate-300 italic">"{entry.transcription}"</p>}
         {entry.accionTomada && (
-          <div className="px-3 py-2 bg-indigo-50 border border-indigo-100 rounded-lg">
-            <p className="text-[10px] font-black text-indigo-500 uppercase tracking-wider mb-0.5">Acción tomada</p>
-            <p className="text-xs text-slate-700">{entry.accionTomada}</p>
+          <div className="px-3 py-2 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl">
+            <p className="text-[10px] font-black text-indigo-500 dark:text-indigo-300 uppercase tracking-wider mb-0.5">Acción tomada</p>
+            <p className="text-xs text-slate-700 dark:text-slate-200">{entry.accionTomada}</p>
           </div>
         )}
         {entry.imageUrl && (
           <img src={entry.imageUrl} alt="" onClick={() => setImgExpanded(true)}
-            className="w-full rounded-lg object-cover max-h-52 border border-slate-100 cursor-pointer" />
+            className="w-full rounded-xl object-cover max-h-52 border border-slate-100 dark:border-slate-700 cursor-pointer" />
         )}
         {entry.audioUrl && (
           <div className="flex flex-col gap-1">
@@ -1732,16 +1765,16 @@ function EntradaCard({ entry, isAdmin, onCerrarIncidente }: {
           </div>
         )}
         {typeof entry.lat === 'number' && typeof entry.lng === 'number' && (
-          <p className="text-[11px] text-slate-500 flex items-center gap-1">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
             <MapPin size={11} /> {entry.lat.toFixed(5)}, {entry.lng.toFixed(5)}
           </p>
         )}
         {entry.empleadoNombre && (
-          <p className="text-[11px] text-slate-300 pt-1 border-t border-slate-50">{entry.empleadoNombre}</p>
+          <p className="text-[11px] text-slate-400 dark:text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800">{entry.empleadoNombre}</p>
         )}
         {isAdmin && entry.id && entry.estadoIncidente && entry.estadoIncidente !== 'CERRADO' && onCerrarIncidente && (
           <button type="button" onClick={() => onCerrarIncidente(entry.id)}
-            className="w-full py-2 rounded-xl text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200 active:scale-95">
+            className="w-full py-2 rounded-xl text-[10px] font-black uppercase bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 active:scale-95">
             Cerrar incidente
           </button>
         )}
@@ -1770,9 +1803,9 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
   const [dia, setDia] = useState<Date | null>(null);
   const [filtro, setFiltro] = useState<'todas' | 'novedad' | 'acceso' | 'ronda' | 'visita' | 'sos'>('todas');
   const [guardandoRelevo, setGuardandoRelevo] = useState(false);
-  const [marcandoRonda, setMarcandoRonda] = useState(false);
   const [consignas, setConsignas] = useState<ObjetivoConsigna[]>([]);
   const [lecturas, setLecturas] = useState<ConsignaLectura[]>([]);
+  const { oscuro, toggle } = useLibroOscuro();
   const feedRef = useRef<HTMLDivElement>(null);
   const [horaActual, setHoraActual] = useState(() =>
     new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Cordoba' })
@@ -1850,48 +1883,6 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
   const abrirNueva = (tipo: EntryType = 'novedad') => {
     setTipoNueva(tipo);
     setShowNueva(true);
-  };
-
-  const marcarPuntoRonda = async (marca: MarcaCircuitoPayload) => {
-    if (!empresaId) {
-      alert('Este objetivo no tiene empresa. No se puede registrar.');
-      return;
-    }
-    setMarcandoRonda(true);
-    try {
-      await addDoc(collection(db, 'libro_guardia'), {
-        objectiveId: objetivo.id,
-        empresaId,
-        clientId: turno?.clientId || objetivo.clientId || '',
-        objetivoNombre: objetivo.name || turno?.objectiveName || '',
-        clientName: objetivo.clientName || turno?.clientName || '',
-        shiftId: turno?.id || '',
-        employeeId: empleadoId || auth.currentUser?.uid || '',
-        empleadoUid: auth.currentUser?.uid || '',
-        empleadoNombre: empNombre,
-        origen: 'LIBRO_GUARDIA',
-        createdAt: serverTimestamp(),
-        type: 'ronda',
-        etiqueta: 'RONDA',
-        gravedad: 'BAJA' as Gravedad,
-        text: marca.text,
-        rondaId: marca.rondaId,
-        rondaNombre: marca.rondaNombre,
-        puntoRondaId: marca.punto.id,
-        puntoRondaNombre: marca.punto.nombre,
-        rondaVueltaId: marca.rondaVueltaId,
-        validacion: marca.validacion,
-        canal: marca.canal,
-        ...(marca.distanciaM != null && { distanciaM: marca.distanciaM }),
-        ...(marca.lat != null && marca.lng != null && { lat: marca.lat, lng: marca.lng }),
-      });
-      setDia(null);
-      setTimeout(() => feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), 80);
-    } catch (e: any) {
-      alert('Error al marcar el punto: ' + (e?.message || e));
-    } finally {
-      setMarcandoRonda(false);
-    }
   };
 
   const marcarConsignaLeida = async (consigna: ObjetivoConsigna) => {
@@ -1977,70 +1968,75 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className={`${LIBRO_SHELL} flex flex-col`}>
       {/* Topbar */}
-      <div className="bg-white border-b border-slate-200 px-4 pt-4 pb-3 flex-shrink-0 shadow-sm">
-        <div className="flex items-center justify-between mb-2">
+      <div className={`${LIBRO_TOPBAR} px-4 pt-4 pb-3 flex-shrink-0`}>
+        <div className="flex items-center justify-between mb-2 gap-2">
           {isAdmin && onBack ? (
-            <button onClick={onBack} className="flex items-center gap-1 text-indigo-600 text-sm font-bold">
+            <button onClick={onBack} className="flex items-center gap-1 text-indigo-600 dark:text-indigo-300 text-sm font-bold">
               <ChevronLeft size={16} /> Clientes
             </button>
           ) : (
             <div className="flex items-center gap-2">
-              <ShieldCheck size={16} className="text-indigo-600" strokeWidth={1.5} />
-              <span className="text-indigo-600 text-xs font-black uppercase tracking-widest">Libro de Guardia</span>
+              <div className="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-500/25">
+                <ShieldCheck size={15} className="text-white" strokeWidth={1.5} />
+              </div>
+              <span className="text-indigo-600 dark:text-indigo-300 text-xs font-black uppercase tracking-widest">Libro de Guardia</span>
             </div>
           )}
-          <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-500 font-medium bg-white hover:bg-slate-50 transition-colors">
-            <LogOut size={12} /> Salir
-          </button>
+          <div className="flex items-center gap-2">
+            <LibroTemaToggle oscuro={oscuro} onToggle={toggle} />
+            <button onClick={onLogout} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 text-xs text-slate-500 dark:text-slate-300 font-medium bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+              <LogOut size={12} /> Salir
+            </button>
+          </div>
         </div>
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h1 className="text-slate-800 font-black text-lg leading-tight">{objetivo.name}</h1>
-            {objetivo.clientName && <p className="text-slate-500 text-xs mt-0.5">{objetivo.clientName}</p>}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-slate-800 dark:text-white font-black text-lg leading-tight">{objetivo.name}</h1>
+            {objetivo.clientName && <p className="text-slate-500 dark:text-slate-400 text-xs mt-0.5">{objetivo.clientName}</p>}
             {empresaId && (
-              <p className="text-indigo-600 text-[11px] font-bold mt-0.5">
+              <p className="text-indigo-600 dark:text-indigo-300 text-[11px] font-bold mt-0.5">
                 Empresa · {etiquetaEmpresaLibro(empresaId)}
               </p>
             )}
-            {objetivo.address && <p className="text-slate-400 text-[11px] mt-0.5 flex items-center gap-1"><MapPin size={10} />{objetivo.address}</p>}
+            {objetivo.address && <p className="text-slate-400 dark:text-slate-500 text-[11px] mt-0.5 flex items-center gap-1"><MapPin size={10} />{objetivo.address}</p>}
           </div>
-          <div className="text-right flex-shrink-0">
-            <p className="text-xl font-black text-slate-800 tabular-nums leading-none" aria-live="polite">{horaActual}</p>
-            <p className="text-[10px] text-slate-400 mt-0.5 capitalize">
+          <div className="text-right flex-shrink-0 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-100 dark:border-slate-700 px-3 py-2">
+            <p className="text-xl font-black text-slate-800 dark:text-white tabular-nums leading-none" aria-live="polite">{horaActual}</p>
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5 capitalize">
               {new Date().toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric', month: 'short' })}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 mt-2.5 flex-wrap">
           {turno ? (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
               <CheckCircle2 size={11} /> Turno activo · {fmtTime(turno.startTime)}–{fmtTime(turno.endTime)}
             </span>
           ) : (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold" title="Estás viendo el libro como supervisor — no sos el guardia del turno">
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[11px] font-bold" title="Estás viendo el libro como supervisor — no sos el guardia del turno">
               <ShieldCheck size={11} strokeWidth={2} /> Vista supervisión
             </span>
           )}
           {entries.length > 0 && (
-            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-500 text-[11px] font-medium">
+            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-slate-500 dark:text-slate-300 text-[11px] font-medium">
               <Activity size={10} /> {entries.length} {dia ? 'en el día' : turno ? 'en el turno' : 'hoy'}
             </span>
           )}
           {dia === null && (
             <button type="button" onClick={registrarRelevo} disabled={guardandoRelevo}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-600 text-[11px] font-black active:scale-95 disabled:opacity-50">
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-black active:scale-95 disabled:opacity-50 ${LIBRO_CHIP_IDLE}`}>
               {guardandoRelevo ? <Loader2 size={11} className="animate-spin" /> : <ArrowRightCircle size={11} />}
               Relevo
             </button>
           )}
         </div>
-        <div className="mt-2 flex items-center gap-2">
-          <div className="w-6 h-6 rounded-full bg-indigo-100 flex items-center justify-center text-[11px] font-black text-indigo-600">
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center text-[11px] font-black text-indigo-600 dark:text-indigo-300">
             {empNombre.charAt(0).toUpperCase()}
           </div>
-          <span className="text-slate-600 text-xs font-medium">{empNombre}</span>
+          <span className="text-slate-600 dark:text-slate-300 text-xs font-medium truncate">{empNombre}</span>
         </div>
       </div>
 
@@ -2056,59 +2052,59 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
             ['sos', 'SOS'],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setFiltro(id)}
-              className={`flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] font-black border ${filtro === id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-500 border-slate-200'}`}>
+              className={`flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] font-black border shadow-sm transition-colors ${filtro === id ? 'bg-indigo-600 text-white border-indigo-600 shadow-indigo-500/20' : LIBRO_CHIP_IDLE}`}>
               {label}
             </button>
           ))}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setDia(null)}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${dia === null ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200'}`}>
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${dia === null ? 'bg-slate-800 dark:bg-indigo-600 text-white border-slate-800 dark:border-indigo-600' : LIBRO_CHIP_IDLE}`}>
             Este {turno ? 'turno' : 'día'}
           </button>
           <button type="button" onClick={() => setDia(ayer())}
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${mismoDia(dia, ayer()) ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-500 border-slate-200'}`}>
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-black border ${mismoDia(dia, ayer()) ? 'bg-slate-800 dark:bg-indigo-600 text-white border-slate-800 dark:border-indigo-600' : LIBRO_CHIP_IDLE}`}>
             Ayer
           </button>
           <input type="date" value={dia ? ymd(dia) : ''}
             onChange={e => { if (!e.target.value) { setDia(null); return; } const [y, m, d] = e.target.value.split('-').map(Number); setDia(new Date(y, m - 1, d)); }}
-            className="flex-1 min-w-0 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-600" />
+            className={`flex-1 min-w-0 px-3 py-1.5 rounded-xl border text-[11px] font-bold ${LIBRO_INPUT}`} />
         </div>
         {errorLibro && (
-          <p className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{errorLibro}</p>
+          <p className="text-xs font-bold text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl px-3 py-2">{errorLibro}</p>
         )}
         {consignas.length > 0 && (
-          <section className="rounded-2xl border border-violet-200 bg-violet-50 shadow-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-violet-100 flex items-center justify-between gap-2">
+          <section className="rounded-2xl border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/30 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 border-b border-violet-100 dark:border-violet-900/60 flex items-center justify-between gap-2">
               <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-violet-700 flex items-center gap-1.5">
+                <p className="text-[10px] font-black uppercase tracking-widest text-violet-700 dark:text-violet-300 flex items-center gap-1.5">
                   <Lock size={11} /> Consignas vigentes
                 </p>
-                <p className="text-[11px] text-violet-500 font-medium mt-0.5">
+                <p className="text-[11px] text-violet-500 dark:text-violet-400 font-medium mt-0.5">
                   {consignasPendientes.length > 0
                     ? `${consignasPendientes.length} pendiente${consignasPendientes.length !== 1 ? 's' : ''} de lectura`
                     : 'Todas leídas por este usuario'}
                 </p>
               </div>
-              <span className="px-2 py-1 rounded-full bg-white text-violet-700 text-[10px] font-black border border-violet-100">
+              <span className="px-2 py-1 rounded-full bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-300 text-[10px] font-black border border-violet-100 dark:border-violet-800">
                 {consignas.length}
               </span>
             </div>
-            <div className="divide-y divide-violet-100">
+            <div className="divide-y divide-violet-100 dark:divide-violet-900/50">
               {consignas.map(consigna => {
                 const leida = leidasSet.has(consigna.id);
                 return (
-                  <article key={consigna.id} className="px-4 py-3 bg-white/55">
+                  <article key={consigna.id} className="px-4 py-3 bg-white/70 dark:bg-slate-900/50">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-slate-800 whitespace-pre-wrap">{consigna.texto}</p>
-                        <p className="text-[10px] text-slate-400 mt-1">
+                        <p className="text-sm font-bold text-slate-800 dark:text-slate-100 whitespace-pre-wrap">{consigna.texto}</p>
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
                           {consigna.creadoPorNombre ? `Emitida por ${consigna.creadoPorNombre}` : 'Consigna operativa'}
                           {consigna.createdAt ? ` · ${fmtEntryDate(consigna.createdAt)} ${fmtEntryTime(consigna.createdAt)}` : ''}
                         </p>
                       </div>
                       {leida ? (
-                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-black border border-emerald-200">
+                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-black border border-emerald-200 dark:border-emerald-800">
                           <CheckCircle2 size={11} /> Leída
                         </span>
                       ) : (
@@ -2128,58 +2124,41 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
           </section>
         )}
 
-        {filtro === 'ronda' && empresaId && (
-          <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <p className="text-[10px] font-black uppercase tracking-widest text-violet-600">
-                Circuito del objetivo
-              </p>
-              <p className="text-[10px] font-medium text-slate-400">
-                Acá marcás puntos; abajo quedan las marcas del turno
-              </p>
+        {filtro === 'ronda' && empresaId ? (
+          <LibroRondasMonitor
+            empresaId={empresaId}
+            objectiveId={objetivo.id}
+            marcasLibro={entries
+              .filter((e) => e.type === 'ronda')
+              .map((e) => ({
+                id: e.id,
+                rondaId: e.rondaId,
+                puntoRondaId: e.puntoRondaId,
+                puntoRondaNombre: e.puntoRondaNombre,
+                rondaNombre: e.rondaNombre,
+                validacion: e.validacion,
+                canal: e.canal,
+                empleadoNombre: e.empleadoNombre,
+                createdAt: e.createdAt,
+                text: e.text,
+              }))}
+          />
+        ) : visibles.length === 0 ? (
+          <div className={`${LIBRO_CARD} flex flex-col items-center justify-center py-12 px-4 text-center`}>
+            <div className="w-14 h-14 rounded-2xl border flex items-center justify-center mb-3 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-600">
+              <Bell size={24} className="text-slate-300 dark:text-slate-500" strokeWidth={1.5} />
             </div>
-            <MarcarCircuitoRonda
-              empresaId={empresaId}
-              objectiveId={objetivo.id}
-              busy={marcandoRonda}
-              onMarcar={marcarPuntoRonda}
-              employeeId={empleadoId || auth.currentUser?.uid || ''}
-              empleadoNombre={empNombre}
-              shiftId={turno?.id || ''}
-            />
-          </section>
-        )}
-
-        {visibles.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-14 text-center">
-            <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center mb-3 ${filtro === 'ronda' ? 'bg-violet-50 border-violet-100' : 'bg-slate-100 border-slate-200'}`}>
-              {filtro === 'ronda'
-                ? <Navigation size={24} className="text-violet-400" strokeWidth={1.5} />
-                : <Bell size={24} className="text-slate-300" strokeWidth={1.5} />}
-            </div>
-            <p className="text-slate-500 text-sm font-bold">
-              {filtro === 'ronda'
-                ? 'Todavía no hay marcas de ronda'
-                : entries.length === 0
-                  ? (dia ? 'Sin entradas en este día' : 'Sin entradas en el turno')
-                  : 'Nada con este filtro'}
+            <p className="text-slate-600 dark:text-slate-200 text-sm font-bold">
+              {entries.length === 0
+                ? (dia ? 'Sin entradas en este día' : 'Sin entradas en el turno')
+                : 'Nada con este filtro'}
             </p>
-            <p className="text-slate-400 text-xs mt-1 max-w-xs">
-              {filtro === 'ronda'
-                ? 'Usá el circuito de arriba (GPS, QR o track) para registrar el primer punto.'
-                : entries.length === 0
-                  ? 'Registrá la primera novedad del turno'
-                  : 'Probá otro tipo de registro'}
+            <p className="text-slate-400 dark:text-slate-500 text-xs mt-1 max-w-xs">
+              {entries.length === 0
+                ? 'Registrá la primera novedad del turno'
+                : 'Probá otro tipo de registro'}
             </p>
-            {filtro === 'ronda' ? (
-              <button
-                type="button"
-                onClick={() => abrirNueva('ronda')}
-                className="mt-4 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-xs font-black shadow-sm active:scale-95"
-              >
-                Ronda libre / con nota
-              </button>
-            ) : entries.length === 0 ? (
+            {entries.length === 0 && (
               <button
                 type="button"
                 onClick={() => abrirNueva('novedad')}
@@ -2187,27 +2166,29 @@ function LibroGuardia({ objetivo, turno, empNombre, empleadoId, empresaSesion, i
               >
                 Nueva novedad
               </button>
-            ) : null}
+            )}
           </div>
-        ) : visibles.map(e => <EntradaCard key={e.id} entry={e} isAdmin={isAdmin} onCerrarIncidente={cerrarIncidente} />)}
+        ) : (
+          visibles.map(e => <EntradaCard key={e.id} entry={e} isAdmin={isAdmin} onCerrarIncidente={cerrarIncidente} />)
+        )}
       </div>
 
       {/* FABs */}
-      <div className="fixed bottom-6 inset-x-0 flex justify-center z-40 pointer-events-none">
-        <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto px-3">
+      <div className="fixed bottom-5 inset-x-0 flex justify-center z-40 pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto px-3 py-2 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-xl shadow-slate-900/10">
           <button onClick={() => setShowAcceso(true)}
             aria-label="Registrar ingreso o egreso de persona autorizada"
-            className="flex items-center gap-2 px-4 py-3.5 rounded-xl bg-white border border-slate-200 text-slate-700 font-black text-sm shadow-lg shadow-slate-200/60 transition-all active:scale-95 hover:bg-slate-50">
+            className="flex items-center gap-2 px-3.5 py-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-100 font-black text-sm transition-all active:scale-95 hover:bg-slate-50 dark:hover:bg-slate-700">
             <UserCheck size={17} className="text-indigo-500" aria-hidden="true"/> Acceso
           </button>
           <button onClick={() => { setFiltro('ronda'); feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' }); }}
-            aria-label="Ir a rondas y marcar circuito"
-            className={`flex items-center gap-2 px-4 py-3.5 rounded-xl font-black text-sm shadow-lg transition-all active:scale-95 ${filtro === 'ronda' ? 'bg-violet-700 text-white shadow-violet-500/25' : 'bg-violet-600 hover:bg-violet-700 text-white shadow-violet-500/25'}`}>
-            <Navigation size={17} aria-hidden="true"/> Ronda
+            aria-label="Ver rondas del objetivo"
+            className={`flex items-center gap-2 px-3.5 py-3 rounded-xl font-black text-sm transition-all active:scale-95 ${filtro === 'ronda' ? 'bg-violet-700 text-white' : 'bg-violet-600 hover:bg-violet-500 text-white'}`}>
+            <Navigation size={17} aria-hidden="true"/> Rondas
           </button>
           <button onClick={() => abrirNueva('novedad')}
             aria-label="Agregar nueva novedad al libro de guardia"
-            className="flex items-center gap-2 px-4 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-sm shadow-lg shadow-indigo-500/25 transition-all active:scale-95">
+            className="flex items-center gap-2 px-3.5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm shadow-lg shadow-indigo-500/20 transition-all active:scale-95">
             <Plus size={18} aria-hidden="true"/> Nueva
           </button>
         </div>
@@ -2457,16 +2438,17 @@ export default function ObjetivoPortal() {
   const handleLogout = () => { signOut(auth); setObjetivo(null); setTurno(null); setIsAdmin(false); };
 
   if (authLoading || loadingInit) return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
-      <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-        <ShieldCheck size={24} className="text-white" strokeWidth={1.5} />
+    <div className={`${LIBRO_SHELL} flex flex-col items-center justify-center gap-3`}>
+      <div className="w-14 h-14 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+        <ShieldCheck size={26} className="text-white" strokeWidth={1.5} />
       </div>
       <Loader2 size={20} className="text-indigo-500 animate-spin" />
+      <p className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">Abriendo libro…</p>
     </div>
   );
 
   const offlineBanner = !isOnline ? (
-    <div role="alert" aria-live="assertive" className="sticky top-0 z-50 flex items-center gap-2 bg-amber-50 border-b-2 border-amber-400 px-4 py-2.5 text-amber-800 text-xs font-medium">
+    <div role="alert" aria-live="assertive" className="sticky top-0 z-50 flex items-center gap-2 bg-amber-50 dark:bg-amber-950/50 border-b-2 border-amber-400 dark:border-amber-700 px-4 py-2.5 text-amber-800 dark:text-amber-200 text-xs font-medium">
       <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636a9 9 0 010 12.728M15.536 8.464a5 5 0 010 7.072M12 12h.01M8.464 15.536a5 5 0 010-7.072M5.636 18.364a9 9 0 010-12.728" /></svg>
       Sin conexión. Lo que ya cargó sigue visible; al volver la red se sincroniza.
     </div>

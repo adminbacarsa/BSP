@@ -391,7 +391,7 @@ export default function MarcarCircuitoRonda({
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-violet-100 bg-violet-50/50 px-3 py-4 text-xs font-bold text-violet-600 flex items-center gap-2">
+      <div className="rounded-2xl border border-violet-100 dark:border-violet-800 bg-violet-50/50 dark:bg-violet-950/30 px-3 py-4 text-xs font-bold text-violet-600 dark:text-violet-300 flex items-center gap-2">
         <RefreshCw size={14} className="animate-spin" /> Cargando circuito…
       </div>
     );
@@ -399,7 +399,7 @@ export default function MarcarCircuitoRonda({
 
   if (!rondas.length || !activos.length) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-3 text-[11px] text-slate-500">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/80 px-3 py-3 text-[11px] text-slate-500 dark:text-slate-400">
         Este objetivo no tiene circuito configurado. Podés dejar una ronda libre abajo, o pedile al
         supervisor que arme los puntos en el módulo Rondas.
       </div>
@@ -410,9 +410,9 @@ export default function MarcarCircuitoRonda({
   const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
 
   return (
-    <div className="rounded-2xl border-2 border-violet-200 bg-violet-50/40 p-3 space-y-3">
+    <div className="rounded-2xl border-2 border-violet-200 dark:border-violet-700 bg-violet-50/50 dark:bg-violet-950/35 p-3 space-y-3 shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] font-black uppercase tracking-widest text-violet-600">
+        <p className="text-[10px] font-black uppercase tracking-widest text-violet-600 dark:text-violet-300">
           Circuito de ronda
         </p>
         {rondas.length > 1 && (
@@ -422,7 +422,7 @@ export default function MarcarCircuitoRonda({
               setRondaId(e.target.value);
               setPuntoId('');
             }}
-            className="text-[11px] font-bold rounded-xl border border-violet-200 bg-white px-2 py-1"
+            className="text-[11px] font-bold rounded-xl border border-violet-200 dark:border-violet-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 px-2 py-1"
           >
             {rondas.map((r) => (
               <option key={r.id} value={r.id}>
@@ -433,17 +433,17 @@ export default function MarcarCircuitoRonda({
         )}
       </div>
 
-      <div className="rounded-2xl border border-indigo-200 bg-white/80 p-3 space-y-2 shadow-sm">
-        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600 flex items-center gap-1.5">
+      <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white/80 dark:bg-slate-900/70 p-3 space-y-2 shadow-sm">
+        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-300 flex items-center gap-1.5">
           <Navigation size={12} /> Track en vivo (~30 min)
         </p>
-        <p className="text-[11px] text-slate-500 leading-snug">
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
           GPS del celular o WhatsApp (ubicación en tiempo real + foto del QR). La geocerca marca sola
           al permanecer en el punto.
         </p>
         {trackActivo ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-2 py-1">
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl px-2 py-1">
               Activo
               {sesionExpiraMs
                 ? ` · hasta ${format(new Date(sesionExpiraMs), 'HH:mm')}`
@@ -454,7 +454,7 @@ export default function MarcarCircuitoRonda({
               type="button"
               disabled={disabled}
               onClick={() => void detenerTrack()}
-              className="px-3 py-2 rounded-xl border border-rose-200 bg-white text-rose-700 text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50"
+              className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 text-[10px] font-black uppercase flex items-center gap-1 disabled:opacity-50"
             >
               <Square size={12} /> Detener
             </button>
@@ -483,17 +483,17 @@ export default function MarcarCircuitoRonda({
               onClick={() => setPuntoId(p.id)}
               className={`w-full text-left px-3 py-2.5 rounded-xl border-2 transition-all active:scale-[0.99] ${
                 hecho
-                  ? 'border-emerald-400 bg-emerald-50/80'
+                  ? 'border-emerald-400 dark:border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/40'
                   : active
-                    ? 'border-violet-500 bg-white shadow-sm'
-                    : 'border-transparent bg-white/70 hover:border-violet-200'
+                    ? 'border-violet-500 dark:border-violet-400 bg-white dark:bg-slate-900 shadow-sm'
+                    : 'border-transparent bg-white/70 dark:bg-slate-900/50 hover:border-violet-200 dark:hover:border-violet-700'
               }`}
             >
-              <p className="text-sm font-black text-slate-800">
+              <p className="text-sm font-black text-slate-800 dark:text-slate-100">
                 {p.orden}. {p.nombre}
                 {hecho ? ' · ✓' : ''}
               </p>
-              <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+              <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 mt-0.5">
                 {etiquetaModoPunto(p.modo)}
                 {p.lat != null && p.lng != null ? ` · radio ${p.radioM} m` : ''}
               </p>
@@ -503,7 +503,7 @@ export default function MarcarCircuitoRonda({
       </div>
 
       <div className="space-y-2">
-        <label className="text-[10px] font-black uppercase text-slate-400">Código QR</label>
+        <label className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500">Código QR</label>
         <div className="flex gap-2">
           <input
             value={qrText}
