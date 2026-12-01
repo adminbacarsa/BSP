@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +10,10 @@ import { spacing } from '../../src/theme/tokens';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { useConvocatoriasPendientes } from '../../src/hooks/useConvocatoriasPendientes';
+import { useEmployeeShifts } from '../../src/hooks/useEmployeeShifts';
+import { useRondasObjetivo } from '../../src/hooks/useRondasObjetivo';
+import { heroShift } from '../../src/lib/shifts';
+import { etiquetaBotonRondasHoy } from '../../src/lib/rondaTipos';
 import { checkAndApplyAppUpdate, getAppVersionLabel } from '../../src/lib/appUpdate';
 import { appAlert } from '@/lib/appAlert';
 
@@ -26,10 +30,26 @@ export default function MasScreen() {
 function MasScreenContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { portalFeatures, signOut, employee, empDocId, isEventual, eventualLegajos } = usePortalAuth();
+  const { portalFeatures, signOut, employee, empDocId, isEventual, eventualLegajos, user } =
+    usePortalAuth();
   const { palette, mode, setThemeMode } = useTheme();
   const { contentMaxWidth, horizontalPadding } = useResponsiveLayout();
   const { convocatoriasPendientes } = useConvocatoriasPendientes(employee?.empresaId, empDocId);
+  const { shifts } = useEmployeeShifts(empDocId, user?.uid ?? null);
+  const mainShift = useMemo(
+    () => heroShift(shifts, new Date(), { empDocId, authUid: user?.uid ?? null }),
+    [shifts, empDocId, user?.uid],
+  );
+  const rondaEmpresaId = String(mainShift?.empresaId || employee?.empresaId || '').trim();
+  const rondaObjectiveId =
+    mainShift && !mainShift.isFranco ? String(mainShift.objectiveId || '').trim() : '';
+  const { rondas: rondasObjetivo, loading: rondasLoading } = useRondasObjetivo(
+    rondaEmpresaId || null,
+    rondaObjectiveId || null,
+  );
+  const mostrarRondasMas =
+    !!rondaObjectiveId && !rondasLoading && rondasObjetivo.length > 0;
+  const labelRondasMas = etiquetaBotonRondasHoy(rondasObjetivo);
   const canNovedad = portalFeatures.reportAbsence || portalFeatures.requestLicense;
   const scrollBottomPad = Math.max(insets.bottom, 12) + 16;
   const [updateBusy, setUpdateBusy] = useState(false);
@@ -120,13 +140,37 @@ function MasScreenContent() {
           <CommandButton label="Ver credencial" onPress={() => router.push('/credencial')} />
         </CommandCard>
 
-        <CommandCard title="Rondas">
-          <Text style={[styles.cardSub, { color: palette.onSurfaceMuted }]}>
-            Iniciá el circuito del objetivo de tu turno. El GPS marca solo; si el punto pide QR,
-            pegá el texto del código.
-          </Text>
-          <CommandButton label="Abrir rondas" onPress={() => router.push('/rondas')} />
-        </CommandCard>
+        {mostrarRondasMas && mainShift ? (
+          <CommandCard title="Rondas">
+            <Text style={[styles.cardSub, { color: palette.onSurfaceMuted }]}>
+              {rondasObjetivo.length === 1
+                ? `Circuito «${rondasObjetivo[0].nombre}» en tu objetivo actual.`
+                : `${rondasObjetivo.length} circuitos en tu objetivo: ${rondasObjetivo
+                    .map((r) => r.nombre)
+                    .join(', ')}.`}
+            </Text>
+            <CommandButton
+              label={labelRondasMas}
+              onPress={() =>
+                router.push({
+                  pathname: '/rondas',
+                  params: {
+                    objectiveId: String(mainShift.objectiveId),
+                    ...(rondaEmpresaId ? { empresaId: rondaEmpresaId } : {}),
+                    ...(mainShift.id ? { shiftId: String(mainShift.id) } : {}),
+                    ...(rondasObjetivo.length === 1 && rondasObjetivo[0]?.id
+                      ? { rondaId: rondasObjetivo[0].id }
+                      : {}),
+                    ...(mainShift.objectiveName
+                      ? { objectiveName: String(mainShift.objectiveName) }
+                      : {}),
+                    ...(mainShift.clientName ? { clientName: String(mainShift.clientName) } : {}),
+                  },
+                })
+              }
+            />
+          </CommandCard>
+        ) : null}
 
         {isEventual ? (
           <CommandCard title="Mis contratos">

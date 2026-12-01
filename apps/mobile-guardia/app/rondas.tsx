@@ -69,6 +69,8 @@ function RondasScreenContent() {
     empresaId?: string;
     shiftId?: string;
     rondaId?: string;
+    objectiveName?: string;
+    clientName?: string;
   }>();
 
   const {
@@ -103,7 +105,7 @@ function RondasScreenContent() {
     objectiveId,
   );
 
-  const [rondaId, setRondaId] = useState('');
+  const [rondaId, setRondaId] = useState(() => String(params.rondaId || '').trim());
   const [sesionId, setSesionId] = useState<string | null>(null);
   const [expiresAtMs, setExpiresAtMs] = useState<number | null>(null);
   const [puntosHechos, setPuntosHechos] = useState<string[]>([]);
@@ -122,8 +124,16 @@ function RondasScreenContent() {
   }, [sesionId]);
 
   useEffect(() => {
+    const fromParam = String(params.rondaId || '').trim();
+    if (fromParam && rondas.some((r) => r.id === fromParam)) {
+      setRondaId(fromParam);
+      return;
+    }
     if (!rondaId && rondas[0]?.id) setRondaId(rondas[0].id);
-  }, [rondas, rondaId]);
+    if (rondaId && rondas.length && !rondas.some((r) => r.id === rondaId) && rondas[0]?.id) {
+      setRondaId(rondas[0].id);
+    }
+  }, [rondas, rondaId, params.rondaId]);
 
   const ronda: ObjetivoRondaApp | null = useMemo(() => {
     if (!rondas.length) return null;
@@ -134,6 +144,13 @@ function RondasScreenContent() {
   const hechosSet = useMemo(() => new Set(puntosHechos), [puntosHechos]);
   const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
   const enTurno = !!shift && !shift.isFranco && (isShiftInProgress(shift) || !!objectiveId);
+  const hayCircuitos = rondas.length > 0;
+  const lugarLabel = [
+    String(params.objectiveName || shift?.objectiveName || ronda?.objectiveName || '').trim(),
+    String(params.clientName || shift?.clientName || ronda?.clientName || '').trim(),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const detenerWatch = useCallback(() => {
     if (watchRef.current) {
@@ -336,14 +353,40 @@ function RondasScreenContent() {
               </Text>
               <CommandButton label="Volver a Hoy" variant="secondary" onPress={() => router.back()} />
             </CommandCard>
+          ) : loading ? (
+            <CommandCard title="Rondas">
+              <ActivityIndicator color={palette.primary} />
+              <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
+                Buscando circuitos del objetivo…
+              </Text>
+            </CommandCard>
+          ) : !hayCircuitos ? (
+            <CommandCard title="Sin circuitos">
+              {lugarLabel ? (
+                <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>{lugarLabel}</Text>
+              ) : null}
+              <Text style={{ color: palette.onSurfaceMuted, lineHeight: 20 }}>
+                Este objetivo no tiene rondas activas configuradas. El botón no debería aparecer en
+                Hoy; si llegaste acá desde Más, no hay nada para iniciar.
+              </Text>
+              {rondasError ? (
+                <Text style={[styles.warn, { color: palette.warning || '#b45309' }]}>
+                  {rondasError}
+                </Text>
+              ) : null}
+              <CommandButton label="Volver" variant="secondary" onPress={() => router.back()} />
+            </CommandCard>
           ) : (
             <>
               <CommandCard title={ronda?.nombre || rondaNombreSesion || 'Circuito'}>
-                <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                  {[shift?.objectiveName || ronda?.objectiveName, ronda?.clientName || shift?.clientName]
-                    .filter(Boolean)
-                    .join(' · ') || objectiveId}
-                </Text>
+                {lugarLabel ? (
+                  <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>{lugarLabel}</Text>
+                ) : null}
+                {rondas.length > 1 ? (
+                  <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
+                    Este objetivo tiene {rondas.length} circuitos. Elegí cuál iniciar.
+                  </Text>
+                ) : null}
                 {ronda?.frecuenciaMinutos ? (
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
                     Frecuencia: cada {ronda.frecuenciaMinutos} min
@@ -358,13 +401,6 @@ function RondasScreenContent() {
                     El turno no figura en curso; igual podés iniciar si el circuito está activo.
                   </Text>
                 ) : null}
-                {rondasError ? (
-                  <Text style={[styles.warn, { color: palette.onSurfaceMuted }]}>
-                    No se listó el circuito ({rondasError}). Al iniciar, el servidor usa el default
-                    del objetivo.
-                  </Text>
-                ) : null}
-                {loading ? <ActivityIndicator color={palette.primary} /> : null}
 
                 {rondas.length > 1 ? (
                   <View style={styles.rondaPick}>
@@ -393,7 +429,8 @@ function RondasScreenContent() {
                   >
                     <Text style={[styles.statusTitle, { color: palette.success }]}>Ronda activa</Text>
                     <Text style={{ color: palette.onSurface }}>
-                      Vence ~{formatExpira(expiresAtMs)} · {puntosHechos.length}/{activos.length || '?'}{' '}
+                      {ronda?.nombre || rondaNombreSesion || 'Circuito'} · vence ~
+                      {formatExpira(expiresAtMs)} · {puntosHechos.length}/{activos.length || '?'}{' '}
                       puntos
                     </Text>
                   </View>
@@ -405,10 +442,16 @@ function RondasScreenContent() {
 
                 {!trackActivo ? (
                   <CommandButton
-                    label={busy ? 'Iniciando…' : 'Iniciar ronda'}
+                    label={
+                      busy
+                        ? 'Iniciando…'
+                        : ronda?.nombre
+                          ? `Iniciar · ${ronda.nombre}`
+                          : 'Iniciar ronda'
+                    }
                     variant="success"
                     loading={busy}
-                    disabled={busy || loading}
+                    disabled={busy || !ronda?.id}
                     onPress={() => void onIniciar()}
                   />
                 ) : (
@@ -422,12 +465,10 @@ function RondasScreenContent() {
                 )}
               </CommandCard>
 
-              <CommandCard title="Puntos del circuito">
-                {activos.length === 0 && !loading ? (
+              <CommandCard title={`Puntos · ${ronda?.nombre || 'circuito'}`}>
+                {activos.length === 0 ? (
                   <Text style={{ color: palette.onSurfaceMuted }}>
-                    {rondas.length
-                      ? 'Este circuito no tiene puntos activos.'
-                      : 'Sin detalle de puntos en el dispositivo. Al marcar por GPS/QR igual se registra.'}
+                    Este circuito no tiene puntos activos.
                   </Text>
                 ) : (
                   activos.map((p) => {

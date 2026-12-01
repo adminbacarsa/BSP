@@ -42,6 +42,8 @@ import { CommandCard } from '../../src/components/ui/CommandCard';
 import { ConvocatoriasBanner } from '../../src/components/ConvocatoriasBanner';
 import { ConsultasDisponibilidadBanner } from '../../src/components/ConsultasDisponibilidadBanner';
 import { useConsultasDisponibilidad } from '../../src/hooks/useConsultasDisponibilidad';
+import { useRondasObjetivo } from '../../src/hooks/useRondasObjetivo';
+import { etiquetaBotonRondasHoy } from '../../src/lib/rondaTipos';
 import { responderConsultaDisponibilidad } from '../../src/lib/responderConsultaDisponibilidad';
 import { argsPreviewConsulta, textoRespuestaCerrada } from '../../src/lib/consultasDisponibilidadQuery';
 import { CoberturaConvocatoriasBanner } from '../../src/components/CoberturaConvocatoriasBanner';
@@ -327,6 +329,18 @@ function HoyScreenContent() {
   const mainShift = todayAbsentShift ? undefined : hero;
   const placement = resolveShiftPlacement(todayAbsentShift || mainShift, objectivesMap);
   const objective = placement.objectiveLocation;
+  const rondaEmpresaId = String(
+    mainShift?.empresaId || employee?.empresaId || '',
+  ).trim();
+  const rondaObjectiveId =
+    mainShift && !mainShift.isFranco ? String(mainShift.objectiveId || '').trim() : '';
+  const { rondas: rondasObjetivo, loading: rondasObjetivoLoading } = useRondasObjetivo(
+    rondaEmpresaId || null,
+    rondaObjectiveId || null,
+  );
+  const mostrarBotonRondas =
+    !!rondaObjectiveId && !rondasObjetivoLoading && rondasObjetivo.length > 0;
+  const labelBotonRondas = etiquetaBotonRondasHoy(rondasObjetivo);
   const labRelaxedCheckIn = isEmulatorMode() && objective?.allowRemoteCheckIn === true;
   const etaOverride =
     mainShift && lateEtaByShiftId[mainShift.id] != null ? lateEtaByShiftId[mainShift.id] : null;
@@ -807,21 +821,38 @@ function HoyScreenContent() {
                         onPress={onLate}
                       />
                     ) : null}
-                    {mainShift?.objectiveId && !mainShift.isFranco ? (
+                    {mostrarBotonRondas && mainShift ? (
                       <CommandButton
-                        label="Rondas"
+                        label={labelBotonRondas}
                         variant="primary"
                         onPress={() =>
                           router.push({
                             pathname: '/rondas',
                             params: {
                               objectiveId: String(mainShift.objectiveId),
-                              ...(mainShift.empresaId
-                                ? { empresaId: String(mainShift.empresaId) }
-                                : employee?.empresaId
-                                  ? { empresaId: String(employee.empresaId) }
-                                  : {}),
+                              ...(rondaEmpresaId ? { empresaId: rondaEmpresaId } : {}),
                               ...(mainShift.id ? { shiftId: String(mainShift.id) } : {}),
+                              ...(rondasObjetivo.length === 1 && rondasObjetivo[0]?.id
+                                ? { rondaId: rondasObjetivo[0].id }
+                                : {}),
+                              ...(mainShift.objectiveName || placement.objectiveLocation?.name
+                                ? {
+                                    objectiveName: String(
+                                      mainShift.objectiveName ||
+                                        placement.objectiveLocation?.name ||
+                                        '',
+                                    ),
+                                  }
+                                : {}),
+                              ...(mainShift.clientName || placement.objectiveLocation?.clientName
+                                ? {
+                                    clientName: String(
+                                      mainShift.clientName ||
+                                        placement.objectiveLocation?.clientName ||
+                                        '',
+                                    ),
+                                  }
+                                : {}),
                             },
                           })
                         }

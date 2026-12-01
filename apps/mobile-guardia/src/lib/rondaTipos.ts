@@ -39,6 +39,18 @@ export function cleanPuntoRondaApp(raw: Record<string, unknown>, idx: number): P
   };
 }
 
+/** Texto del botón en Hoy: nombre si hay una; conteo si hay varias. */
+export function etiquetaBotonRondasHoy(
+  rondas: Array<Pick<ObjetivoRondaApp, 'nombre'>>,
+): string {
+  if (!rondas.length) return 'Rondas';
+  if (rondas.length === 1) {
+    const nombre = String(rondas[0]?.nombre || '').trim();
+    return nombre || 'Rondas';
+  }
+  return `Rondas · ${rondas.length}`;
+}
+
 export function cleanObjetivoRondaApp(
   id: string,
   data: Record<string, unknown>,
