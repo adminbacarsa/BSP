@@ -3,6 +3,7 @@ import type {
   DiaSemanaRonda,
   EstadoCumplimientoRonda,
   MarcaRondaLite,
+  MedioDesplazamientoRonda,
   ModoPuntoRonda,
   ObjetivoRonda,
   PuntoRonda,
@@ -16,6 +17,8 @@ export const RADIO_PUNTO_DEFAULT_M = 80;
 export const QR_RONDA_PREFIX = 'COSP-RONDA';
 /** Velocidad a pie para estimar tramos GPS → minutos. */
 export const VELOCIDAD_CAMINATA_KMH = 4;
+export const VELOCIDAD_MOTO_KMH = 25;
+export const VELOCIDAD_AUTO_KMH = 30;
 export const MARGEN_ALERTA_DEFAULT_MIN = 5;
 export const MINUTOS_EN_PUNTO_DEFAULT = 1;
 export const MINUTOS_TRAMO_DEFAULT = 3;
@@ -30,6 +33,13 @@ export const DIAS_SEMANA_RONDA: Array<{ id: DiaSemanaRonda; label: string; corto
   { id: 7, label: 'Domingo', corto: 'Dom' },
 ];
 
+export const MEDIOS_RONDA: Array<{ id: MedioDesplazamientoRonda; label: string; velocidadKmh: number }> = [
+  { id: 'PIE', label: 'A pie', velocidadKmh: VELOCIDAD_CAMINATA_KMH },
+  { id: 'MOTO', label: 'Moto', velocidadKmh: VELOCIDAD_MOTO_KMH },
+  { id: 'AUTO', label: 'Auto', velocidadKmh: VELOCIDAD_AUTO_KMH },
+];
+
+/** @deprecated Usar MEDIOS_RONDA. */
 export const BANDAS_RONDA: Array<{ id: BandaRonda; label: string }> = [
   { id: 'M', label: 'Mañana (M)' },
   { id: 'T', label: 'Tarde (T)' },
@@ -38,6 +48,23 @@ export const BANDAS_RONDA: Array<{ id: BandaRonda; label: string }> = [
   { id: 'N12', label: 'Noche 12 h' },
   { id: 'RET', label: 'Retén' },
 ];
+
+export function velocidadKmhMedio(medio: MedioDesplazamientoRonda | null | undefined): number {
+  const m = String(medio || 'PIE').toUpperCase() as MedioDesplazamientoRonda;
+  const hit = MEDIOS_RONDA.find((x) => x.id === m);
+  return hit?.velocidadKmh ?? VELOCIDAD_CAMINATA_KMH;
+}
+
+export function normalizarMedioDesplazamiento(raw: unknown): MedioDesplazamientoRonda {
+  const v = String(raw || '').trim().toUpperCase();
+  if (v === 'MOTO' || v === 'AUTO' || v === 'PIE') return v;
+  return 'PIE';
+}
+
+export function etiquetaMedioRonda(medio: MedioDesplazamientoRonda | null | undefined): string {
+  const id = normalizarMedioDesplazamiento(medio);
+  return MEDIOS_RONDA.find((m) => m.id === id)?.label || 'A pie';
+}
 
 export function nuevoIdPunto(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -407,9 +434,13 @@ function coordsPunto(p: Pick<PuntoRonda, 'lat' | 'lng'>): { lat: number; lng: nu
  * Prioridad del tramo: minutosHastaSiguiente manual → estimación GPS → default.
  */
 export function resumenTiemposRonda(
-  ronda: Pick<ObjetivoRonda, 'puntos' | 'margenAlertaMinutos' | 'duracionEstimadaMinutos'> | null | undefined,
+  ronda: Pick<
+    ObjetivoRonda,
+    'puntos' | 'margenAlertaMinutos' | 'duracionEstimadaMinutos' | 'medioDesplazamiento'
+  > | null | undefined,
 ): ResumenTiemposRonda {
   const activos = puntosActivos(ronda);
+  const velocidadKmh = velocidadKmhMedio(ronda?.medioDesplazamiento);
   const margen =
     ronda?.margenAlertaMinutos != null && Number(ronda.margenAlertaMinutos) >= 0
       ? Number(ronda.margenAlertaMinutos)
@@ -459,7 +490,7 @@ export function resumenTiemposRonda(
       const a = coordsPunto(desde);
       const b = coordsPunto(hasta);
       if (a && b) {
-        const est = minutosCaminandoEntre(a, b);
+        const est = minutosCaminandoEntre(a, b, velocidadKmh);
         minutos = est.minutos;
         metros = est.metros;
         fuente = 'gps_estimado';
@@ -502,9 +533,10 @@ export function resumenTiemposRonda(
 /** Sugiere minutosHastaSiguiente por GPS (no pisa valores manuales si keepManual). */
 export function sugerirTiemposDesdeGps(
   puntos: PuntoRonda[],
-  opts?: { keepManual?: boolean; velocidadKmh?: number },
+  opts?: { keepManual?: boolean; velocidadKmh?: number; medio?: MedioDesplazamientoRonda | null },
 ): PuntoRonda[] {
   const keepManual = opts?.keepManual !== false;
+  const velocidadKmh = opts?.velocidadKmh ?? velocidadKmhMedio(opts?.medio);
   const activos = puntosActivos({ puntos });
   if (activos.length < 2) return puntos.map((p) => ({ ...p }));
 
@@ -522,7 +554,7 @@ export function sugerirTiemposDesdeGps(
     const a = coordsPunto(desde);
     const b = coordsPunto(hasta);
     if (!a || !b) continue;
-    sugeridos.set(desde.id, minutosCaminandoEntre(a, b, opts?.velocidadKmh).minutos);
+    sugeridos.set(desde.id, minutosCaminandoEntre(a, b, velocidadKmh).minutos);
   }
 
   return puntos.map((p) => {

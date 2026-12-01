@@ -15,7 +15,10 @@ export type ValidacionMarcaRonda =
 /** Día ISO: 1=lunes … 7=domingo. Vacío en agenda = todos. */
 export type DiaSemanaRonda = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
-/** Bandas CCT donde aplica la ronda. Vacío = todo el turno. */
+/** Cómo se recorre el circuito (define velocidad de estimación entre puntos). */
+export type MedioDesplazamientoRonda = 'PIE' | 'MOTO' | 'AUTO';
+
+/** @deprecated Preferir medioDesplazamiento. Bandas CCT legacy. */
 export type BandaRonda = 'M' | 'T' | 'N' | 'D12' | 'N12' | 'RET';
 
 export interface PuntoRonda {
@@ -59,7 +62,9 @@ export interface ObjetivoRonda {
   horaInicio?: string | null;
   /** Días en que corre (1=lun…7=dom). Vacío = todos los días. */
   diasSemana?: DiaSemanaRonda[];
-  /** Bandas/códigos donde aplica. Vacío = todas las del objetivo. */
+  /** En qué se hace la ronda: a pie, moto o auto. */
+  medioDesplazamiento?: MedioDesplazamientoRonda | null;
+  /** @deprecated Usar medioDesplazamiento. */
   bandasAplicables?: BandaRonda[];
   /**
    * Holgura extra (min) sobre el tramo entre puntos antes de alertar demora.

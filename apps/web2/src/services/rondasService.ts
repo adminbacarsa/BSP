@@ -57,7 +57,7 @@ function cleanPuntos(puntos: PuntoRonda[] | undefined): PuntoRonda[] {
 function cleanAgenda(data: Partial<ObjetivoRonda>): {
   horaInicio: string | null;
   diasSemana: ObjetivoRonda['diasSemana'];
-  bandasAplicables: ObjetivoRonda['bandasAplicables'];
+  medioDesplazamiento: NonNullable<ObjetivoRonda['medioDesplazamiento']>;
   margenAlertaMinutos: number | null;
   duracionEstimadaMinutos: number | null;
 } {
@@ -68,16 +68,13 @@ function cleanAgenda(data: Partial<ObjetivoRonda>): {
         .map((d) => Number(d))
         .filter((n): n is 1 | 2 | 3 | 4 | 5 | 6 | 7 => n >= 1 && n <= 7)
     : [];
-  const bandasOk = new Set(['M', 'T', 'N', 'D12', 'N12', 'RET']);
-  const bandas = Array.isArray(data.bandasAplicables)
-    ? data.bandasAplicables
-        .map((b) => String(b || '').trim().toUpperCase())
-        .filter((b): b is NonNullable<ObjetivoRonda['bandasAplicables']>[number] => bandasOk.has(b))
-    : [];
+  const medioRaw = String(data.medioDesplazamiento || 'PIE').trim().toUpperCase();
+  const medioDesplazamiento =
+    medioRaw === 'MOTO' || medioRaw === 'AUTO' || medioRaw === 'PIE' ? medioRaw : 'PIE';
   return {
     horaInicio,
     diasSemana: [...new Set(dias)].sort((a, b) => a - b),
-    bandasAplicables: [...new Set(bandas)],
+    medioDesplazamiento,
     margenAlertaMinutos:
       data.margenAlertaMinutos == null || !Number.isFinite(Number(data.margenAlertaMinutos))
         ? null
@@ -237,7 +234,7 @@ export const rondasService = {
         | 'frecuenciaMinutos'
         | 'horaInicio'
         | 'diasSemana'
-        | 'bandasAplicables'
+        | 'medioDesplazamiento'
         | 'margenAlertaMinutos'
         | 'duracionEstimadaMinutos'
         | 'puntos'
@@ -263,14 +260,16 @@ export const rondasService = {
     if (
       patch.horaInicio !== undefined
       || patch.diasSemana !== undefined
-      || patch.bandasAplicables !== undefined
+      || patch.medioDesplazamiento !== undefined
       || patch.margenAlertaMinutos !== undefined
       || patch.duracionEstimadaMinutos !== undefined
     ) {
       const agenda = cleanAgenda(patch);
       if (patch.horaInicio !== undefined) payload.horaInicio = agenda.horaInicio;
       if (patch.diasSemana !== undefined) payload.diasSemana = agenda.diasSemana;
-      if (patch.bandasAplicables !== undefined) payload.bandasAplicables = agenda.bandasAplicables;
+      if (patch.medioDesplazamiento !== undefined) {
+        payload.medioDesplazamiento = agenda.medioDesplazamiento;
+      }
       if (patch.margenAlertaMinutos !== undefined) {
         payload.margenAlertaMinutos = agenda.margenAlertaMinutos;
       }

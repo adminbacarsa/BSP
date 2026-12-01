@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   distanciaMetros,
-  etiquetaBandasRonda,
   etiquetaDiasRonda,
+  etiquetaMedioRonda,
   etiquetaModoPunto,
+  velocidadKmhMedio,
   formatearCoordenadas,
   minutosCaminandoEntre,
   parseCoordenadasPegadas,
@@ -194,8 +195,11 @@ test('parseHoraHhMm y etiquetas de agenda', () => {
   assert.equal(parseHoraHhMm('25:00'), null);
   assert.equal(etiquetaDiasRonda([]), 'Todos los días');
   assert.equal(etiquetaDiasRonda([1, 5]), 'Lun·Vie');
-  assert.equal(etiquetaBandasRonda(['M', 'N']), 'M · N');
-  assert.equal(etiquetaBandasRonda([]), 'Todas las bandas');
+  assert.equal(etiquetaMedioRonda('PIE'), 'A pie');
+  assert.equal(etiquetaMedioRonda('MOTO'), 'Moto');
+  assert.equal(etiquetaMedioRonda('AUTO'), 'Auto');
+  assert.equal(velocidadKmhMedio('MOTO'), 25);
+  assert.equal(velocidadKmhMedio('AUTO'), 30);
 });
 
 test('resumenTiemposRonda suma permanencias y tramos manuales', () => {

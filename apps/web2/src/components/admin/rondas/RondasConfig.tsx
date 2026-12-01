@@ -7,14 +7,14 @@ import SupervisionClienteObjetivoPicker from '@/components/admin/supervision/Sup
 import type { SupervisorObjective } from '@/hooks/useSupervisorScope';
 import RondaQrSticker from '@/components/admin/rondas/RondaQrSticker';
 import {
-  BANDAS_RONDA,
   crearPuntoRondaDraft,
   DIAS_SEMANA_RONDA,
-  etiquetaBandasRonda,
   etiquetaDiasRonda,
+  etiquetaMedioRonda,
   etiquetaModoPunto,
   formatearCoordenadas,
   MARGEN_ALERTA_DEFAULT_MIN,
+  MEDIOS_RONDA,
   nuevoQrToken,
   parseCoordenadasPegadas,
   parseHoraHhMm,
@@ -25,8 +25,8 @@ import {
 } from '@/lib/rondas/rondasLogic';
 import { copiarImagenQrRonda } from '@/lib/rondas/rondaQrImagen';
 import type {
-  BandaRonda,
   DiaSemanaRonda,
+  MedioDesplazamientoRonda,
   ModoPuntoRonda,
   ObjetivoRonda,
   PuntoRonda,
@@ -44,10 +44,6 @@ function emptyDraft(orden = 1): PuntoRonda {
 
 function toggleDia(list: DiaSemanaRonda[], id: DiaSemanaRonda): DiaSemanaRonda[] {
   return list.includes(id) ? list.filter((d) => d !== id) : [...list, id].sort((a, b) => a - b);
-}
-
-function toggleBanda(list: BandaRonda[], id: BandaRonda): BandaRonda[] {
-  return list.includes(id) ? list.filter((b) => b !== id) : [...list, id];
 }
 
 export default function RondasConfig({
@@ -71,7 +67,7 @@ export default function RondasConfig({
   const [frecuenciaMinutos, setFrecuenciaMinutos] = useState<string>('120');
   const [horaInicio, setHoraInicio] = useState('');
   const [diasSemana, setDiasSemana] = useState<DiaSemanaRonda[]>([]);
-  const [bandasAplicables, setBandasAplicables] = useState<BandaRonda[]>([]);
+  const [medioDesplazamiento, setMedioDesplazamiento] = useState<MedioDesplazamientoRonda>('PIE');
   const [margenAlertaMinutos, setMargenAlertaMinutos] = useState(String(MARGEN_ALERTA_DEFAULT_MIN));
   const [duracionOverride, setDuracionOverride] = useState('');
   const [puntos, setPuntos] = useState<PuntoRonda[]>([emptyDraft(1)]);
@@ -97,12 +93,13 @@ export default function RondasConfig({
     () =>
       resumenTiemposRonda({
         puntos,
+        medioDesplazamiento,
         margenAlertaMinutos:
           margenAlertaMinutos.trim() === '' ? MARGEN_ALERTA_DEFAULT_MIN : Number(margenAlertaMinutos),
         duracionEstimadaMinutos:
           duracionOverride.trim() === '' ? null : Number(duracionOverride),
       }),
-    [puntos, margenAlertaMinutos, duracionOverride],
+    [puntos, medioDesplazamiento, margenAlertaMinutos, duracionOverride],
   );
 
   const resetForm = () => {
@@ -111,7 +108,7 @@ export default function RondasConfig({
     setFrecuenciaMinutos('120');
     setHoraInicio('');
     setDiasSemana([]);
-    setBandasAplicables([]);
+    setMedioDesplazamiento('PIE');
     setMargenAlertaMinutos(String(MARGEN_ALERTA_DEFAULT_MIN));
     setDuracionOverride('');
     setPuntos([emptyDraft(1)]);
@@ -127,7 +124,8 @@ export default function RondasConfig({
     setFrecuenciaMinutos(r.frecuenciaMinutos != null ? String(r.frecuenciaMinutos) : '');
     setHoraInicio(r.horaInicio || '');
     setDiasSemana(Array.isArray(r.diasSemana) ? [...r.diasSemana] : []);
-    setBandasAplicables(Array.isArray(r.bandasAplicables) ? [...r.bandasAplicables] : []);
+    const medio = String(r.medioDesplazamiento || 'PIE').toUpperCase();
+    setMedioDesplazamiento(medio === 'MOTO' || medio === 'AUTO' ? medio : 'PIE');
     setMargenAlertaMinutos(
       r.margenAlertaMinutos != null ? String(r.margenAlertaMinutos) : String(MARGEN_ALERTA_DEFAULT_MIN),
     );
@@ -204,13 +202,17 @@ export default function RondasConfig({
   };
 
   const estimarTramosGps = (pisarManual: boolean) => {
-    const next = sugerirTiemposDesdeGps(puntos, { keepManual: !pisarManual });
+    const next = sugerirTiemposDesdeGps(puntos, {
+      keepManual: !pisarManual,
+      medio: medioDesplazamiento,
+    });
     setPuntos(next);
     setDuracionOverride('');
+    const vel = MEDIOS_RONDA.find((m) => m.id === medioDesplazamiento)?.velocidadKmh || 4;
     toast.success(
       pisarManual
-        ? 'Tiempos entre puntos recalculados desde GPS (caminata ~4 km/h)'
-        : 'Completé los tramos vacíos desde GPS',
+        ? `Tiempos recalculados (${etiquetaMedioRonda(medioDesplazamiento)} ~${vel} km/h)`
+        : `Completé tramos vacíos (${etiquetaMedioRonda(medioDesplazamiento)})`,
     );
   };
 
@@ -282,7 +284,7 @@ export default function RondasConfig({
       const agenda = {
         horaInicio: horaInicio.trim() || null,
         diasSemana,
-        bandasAplicables,
+        medioDesplazamiento,
         margenAlertaMinutos: Number.isFinite(margen) ? margen : MARGEN_ALERTA_DEFAULT_MIN,
         duracionEstimadaMinutos: Number.isFinite(duracion) && duracion > 0 ? duracion : null,
       };
@@ -463,28 +465,32 @@ export default function RondasConfig({
 
             <div>
               <label className="text-[10px] font-black uppercase text-slate-500">
-                En qué se hace · bandas · vacío = todas
+                En qué se hace · medio
               </label>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {BANDAS_RONDA.map((b) => {
-                  const on = bandasAplicables.includes(b.id);
+                {MEDIOS_RONDA.map((m) => {
+                  const on = medioDesplazamiento === m.id;
                   return (
                     <button
-                      key={b.id}
+                      key={m.id}
                       type="button"
                       disabled={!canEdit}
-                      onClick={() => setBandasAplicables((prev) => toggleBanda(prev, b.id))}
-                      className={`px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase border transition-all disabled:opacity-50 ${
+                      onClick={() => setMedioDesplazamiento(m.id)}
+                      className={`px-3 py-2 rounded-xl text-[10px] font-black uppercase border transition-all disabled:opacity-50 ${
                         on
-                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                           : 'bg-white text-slate-500 border-slate-200 hover:border-emerald-200'
                       }`}
                     >
-                      {b.id}
+                      {m.label}
+                      <span className="ml-1 opacity-70 normal-case font-bold">~{m.velocidadKmh} km/h</span>
                     </button>
                   );
                 })}
               </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Define la velocidad para estimar minutos entre puntos por GPS.
+              </p>
             </div>
           </div>
 
@@ -829,7 +835,7 @@ export default function RondasConfig({
                   {` · ~${t.duracionEstimadaMinutos} min/vuelta`}
                 </p>
                 <p className="text-[10px] text-slate-400">
-                  {etiquetaDiasRonda(r.diasSemana)} · {etiquetaBandasRonda(r.bandasAplicables)}
+                  {etiquetaDiasRonda(r.diasSemana)} · {etiquetaMedioRonda(r.medioDesplazamiento)}
                 </p>
                 <div className="flex gap-2">
                   <button

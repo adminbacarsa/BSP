@@ -2,8 +2,8 @@ import React, { useMemo } from 'react';
 import { MapPin, Navigation, RefreshCw } from 'lucide-react';
 import RondaCircuitoStepper from '@/components/admin/rondas/RondaCircuitoStepper';
 import {
-  etiquetaBandasRonda,
   etiquetaDiasRonda,
+  etiquetaMedioRonda,
   etiquetaEstadoCumplimiento,
   evaluarDemoraRonda,
   puntosActivos,
@@ -195,7 +195,7 @@ export default function RondasTablero({
                             {' · '}última {fmtHora(res.ultimaMarcaMs)}
                           </p>
                           <p className="text-[10px] text-slate-400 mt-0.5">
-                            {etiquetaDiasRonda(ronda.diasSemana)} · {etiquetaBandasRonda(ronda.bandasAplicables)}
+                            {etiquetaDiasRonda(ronda.diasSemana)} · {etiquetaMedioRonda(ronda.medioDesplazamiento)}
                           </p>
                           {demora && (
                             <p className="text-[11px] font-bold text-rose-700 mt-1 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 inline-block">

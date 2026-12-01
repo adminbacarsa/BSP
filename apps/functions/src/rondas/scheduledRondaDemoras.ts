@@ -95,7 +95,9 @@ export async function runRondaDemorasOnce(
           : Number(data.frecuenciaMinutos),
       horaInicio: data.horaInicio ? String(data.horaInicio) : null,
       diasSemana: Array.isArray(data.diasSemana) ? data.diasSemana : [],
-      bandasAplicables: Array.isArray(data.bandasAplicables) ? data.bandasAplicables : [],
+      medioDesplazamiento: (['PIE', 'MOTO', 'AUTO'].includes(String(data.medioDesplazamiento || '').toUpperCase())
+        ? String(data.medioDesplazamiento).toUpperCase()
+        : 'PIE') as ObjetivoRonda['medioDesplazamiento'],
       margenAlertaMinutos:
         data.margenAlertaMinutos == null ? null : Number(data.margenAlertaMinutos),
       duracionEstimadaMinutos:
