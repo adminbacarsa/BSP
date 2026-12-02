@@ -8,9 +8,10 @@
 // El envío de avisos desde la planilla (/send) no depende de este valor.
 
 // EMPRESAS:START
+// empresaId = id Firestore (empresas/{id}). ronda: true → «ronda»/QR/GPS al motor Cloud Functions.
 const EMPRESAS = [
-  { slug: 'bacarsa', port: 7291, responder: false },
-  { slug: 'pruebas', port: 7292, responder: true },
+  { slug: 'bacarsa', port: 7291, responder: false, empresaId: 'bacarsa', ronda: true },
+  { slug: 'pruebas', port: 7292, responder: true, empresaId: 'pruebas_sa', ronda: true },
 ];
 // EMPRESAS:END
 
@@ -28,6 +29,15 @@ module.exports = {
       PORT:        e.port,
       WA_AUTH_DIR: `.wa_auth_${e.slug}`,
       ...(e.responder ? { WA_RESPONDER: '1' } : {}),
+      ...(e.empresaId ? { WA_EMPRESA_ID: e.empresaId } : {}),
+      ...(e.ronda
+        ? {
+            WA_RONDA: '1',
+            WA_RONDA_URL:
+              process.env.WA_RONDA_URL
+              || 'https://us-central1-comtroldata.cloudfunctions.net/waBridgeRonda',
+          }
+        : {}),
     },
     error_file:  `./logs/err-${e.slug}.log`,
     out_file:    `./logs/out-${e.slug}.log`,

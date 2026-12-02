@@ -26,8 +26,8 @@ export function textoPideAyudaRonda(raw: string): boolean {
 
 export function msgAyudaRonda(): string {
   return [
-    'Ronda por WhatsApp:',
-    '1) Escribí «ronda» para iniciar (tiene que haber turno con este teléfono y circuito en el objetivo).',
+    'Ronda por WhatsApp (grupo SP o chat 1:1):',
+    '1) Escribí «ronda» para iniciar (turno con este teléfono + circuito en el objetivo).',
     '2) Compartí ubicación en vivo mientras recorrés.',
     `3) ${WA_RONDA_QR_HINT}`,
     'También podés iniciar desde la App COSP Guardia.',

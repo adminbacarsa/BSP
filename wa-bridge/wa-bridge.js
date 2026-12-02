@@ -148,10 +148,77 @@ function tieneFiltroPlataforma() {
 // (ubicación fija, solo texto), cuando se recibió su check-in y, desde la planilla, cuando el
 // operador confirma su presencia.
 const RESPONDER      = process.env.WA_RESPONDER === '1';
+const RONDA_ON       = process.env.WA_RONDA === '1';
+const RONDA_URL      = String(process.env.WA_RONDA_URL || '').trim();
+const RONDA_SECRET   = String(process.env.WA_BRIDGE_RONDA_SECRET || process.env.WA_RONDA_SECRET || '').trim();
+const EMPRESA_ID     = String(process.env.WA_EMPRESA_ID || '').trim();
 const rawMsgs        = new Map();   // id de mensaje → mensaje crudo (para saber quién lo mandó)
 const RAW_MAX        = 300;
 const ultimoAviso    = new Map();   // `${chat}|${tipo}` → ts del último aviso (anti-spam)
 const AVISO_ESPERA   = 60 * 1000;
+
+function textoIntencionRonda(raw) {
+  const t = String(raw || '').trim().toLowerCase();
+  if (!t) return false;
+  return /^(iniciar\s+(la\s+)?)?ronda\b/.test(t) || t === 'track' || t === 'iniciar track';
+}
+
+function textoAyudaRonda(raw) {
+  const t = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return (
+    t === 'ayuda'
+    || t === 'help'
+    || t === 'ayuda ronda'
+    || t === 'ronda ayuda'
+    || t === 'help ronda'
+    || t === 'ronda help'
+    || t === '?'
+  );
+}
+
+function textoQrRonda(raw) {
+  return /^COSP-RONDA\|/i.test(String(raw || '').trim());
+}
+
+async function llamarMotorRonda(payload) {
+  if (!RONDA_ON || !RONDA_URL || !EMPRESA_ID) return null;
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (RONDA_SECRET) headers['x-wa-bridge-secret'] = RONDA_SECRET;
+    const res = await fetch(RONDA_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ empresaId: EMPRESA_ID, ...payload }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.warn(`[ronda] HTTP ${res.status}`, data?.error || '');
+      return null;
+    }
+    return data;
+  } catch (e) {
+    console.warn('[ronda] fail', e.message || e);
+    return null;
+  }
+}
+
+/** Respuesta de ronda: privada al guardia (aunque WA_RESPONDER=0). */
+async function responderRonda(destJid, texto) {
+  if (!RONDA_ON || !sock || !connected || !destJid || !texto) return false;
+  if (destJid.endsWith('@g.us')) return false;
+  try {
+    await sock.sendMessage(destJid, { text: texto });
+    console.log(`  [ronda-reply] → ${destJid}: "${String(texto).slice(0, 70)}"`);
+    return true;
+  } catch (e) {
+    console.warn(`  [ronda-reply] ✗ ${destJid}: ${e.message}`);
+    return false;
+  }
+}
 
 function guardarRaw(msg) {
   if (!RESPONDER || !msg?.key?.id) return;
@@ -685,6 +752,49 @@ async function startWA() {
                 || msg.message?.locationMessage?.name
                 || '';
 
+      // Ronda (grupo SP): «ronda», ayuda, texto COSP-RONDA|… → motor Cloud Functions + DM.
+      const esRondaTexto =
+        RONDA_ON
+        && (textoIntencionRonda(text) || textoAyudaRonda(text) || textoQrRonda(text));
+      if (esRondaTexto) {
+        guardarRaw(msg);
+        const dest = jidDelGuardia(phone, senderJid);
+        const rondaRes = await llamarMotorRonda({
+          phone,
+          type: 'text',
+          text,
+          ts: ((msg.messageTimestamp || 0) * 1000) || Date.now(),
+        });
+        if (rondaRes?.reply) {
+          await responderRonda(dest, rondaRes.reply);
+        } else if (!RONDA_URL || !EMPRESA_ID) {
+          await responderRonda(
+            dest,
+            'Ronda no configurada en este bridge (falta WA_EMPRESA_ID / WA_RONDA_URL). Usá la App COSP Guardia.',
+          );
+        } else if (rondaRes && rondaRes.handled === false) {
+          await responderRonda(
+            dest,
+            'No pude procesar la ronda. Probá «ayuda ronda» o la App COSP Guardia.',
+          );
+        }
+        anotarBitacora({
+          id: msg.key.id,
+          ts: ((msg.messageTimestamp || 0) * 1000) || Date.now(),
+          time: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }),
+          name: pushName,
+          phone,
+          group: groupName,
+          groupId: jid,
+          que: 'Ronda',
+          text: String(text || '').slice(0, 140),
+          cuenta: true,
+          motivo: rondaRes?.action || rondaRes?.skip || 'ronda',
+        });
+        console.log(`  [ronda] ${groupName} | ${pushName}: "${text.slice(0, 60)}" → ${rondaRes?.action || rondaRes?.skip || 'sin_respuesta'}`);
+        continue;
+      }
+
       // Check-in válido = foto (prueba visual) o ubicación en vivo (GPS real).
       // Texto solo, ubicación estática y ubicación guardada se ignoran.
       const isCheckin = hasPhoto || hasLiveLocation;
@@ -795,6 +905,22 @@ async function startWA() {
 
       messages.unshift(entry);
       if (messages.length > MAX_MSGS) messages.pop();
+
+      // Si hay ronda activa, el GPS en vivo también marca puntos (sin molestar si no hay sesión).
+      if (RONDA_ON && hasLiveLocation && locationData?.lat != null && locationData?.lng != null) {
+        void (async () => {
+          const rondaRes = await llamarMotorRonda({
+            phone,
+            type: 'location',
+            location: { lat: locationData.lat, lng: locationData.lng },
+            ts: entry.ts,
+          });
+          if (rondaRes?.reply) {
+            const dest = jidDelGuardia(phone, senderJid);
+            await responderRonda(dest, rondaRes.reply);
+          }
+        })();
+      }
 
       // Acuse corto: la planilla responde el caso (confirmado, lejos, ya presente, sin turno, horario).
       if (RESPONDER) {

@@ -25,6 +25,7 @@ describe('textoPideAyudaRonda', () => {
 describe('mensajes WA ronda', () => {
   it('prefieren texto QR sobre foto', () => {
     assert.match(msgAyudaRonda(), /COSP-RONDA/);
+    assert.match(msgAyudaRonda(), /grupo SP|App COSP/i);
     assert.match(msgAyudaRonda(), /más confiable que mandar foto|texto del código/i);
     assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA/);
     assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /foto del QR/i);

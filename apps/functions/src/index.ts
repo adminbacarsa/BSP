@@ -4702,4 +4702,5 @@ export {
   rondaSesionEnd,
 } from './rondas/rondaSesionCallables';
 export { onWaCloudInboxRonda } from './rondas/onWaCloudInboxRonda';
+export { waBridgeRonda } from './rondas/waBridgeRondaHttp';
 export { scheduledRondaDemoras } from './rondas/scheduledRondaDemoras';
