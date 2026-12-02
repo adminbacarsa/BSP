@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { MapPin, Navigation, RefreshCw } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, MapPin, Navigation, RefreshCw } from 'lucide-react';
 import RondaCircuitoStepper from '@/components/admin/rondas/RondaCircuitoStepper';
 import {
   etiquetaDiasRonda,
@@ -14,17 +14,36 @@ import {
 import type { MarcaRondaLite, ObjetivoRonda } from '@/lib/rondas/rondasTypes';
 import type { ObjetivoLiteRonda } from '@/services/rondasService';
 
-const TONO_CLS = {
+const TONO_BADGE = {
   slate: 'bg-slate-100 text-slate-600 border-slate-200',
-  amber: 'bg-amber-50 text-amber-700 border-amber-200',
-  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  rose: 'bg-rose-50 text-rose-700 border-rose-200',
-  indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-300',
+  emerald: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+  rose: 'bg-rose-50 text-rose-800 border-rose-300',
+  indigo: 'bg-indigo-50 text-indigo-800 border-indigo-300',
+} as const;
+
+/** Superficie de la tarjeta colapsada: verde / amarillo / rojo (indigo → ámbar = en curso). */
+const TONO_CARD = {
+  slate: 'border-slate-200 bg-white',
+  amber: 'border-amber-300 bg-amber-50/90 shadow-amber-100/80',
+  emerald: 'border-emerald-300 bg-emerald-50/90 shadow-emerald-100/80',
+  rose: 'border-rose-300 bg-rose-50/90 shadow-rose-100/80',
+  indigo: 'border-amber-300 bg-amber-50/90 shadow-amber-100/80',
 } as const;
 
 function fmtHora(ms: number | null): string {
   if (ms == null) return '—';
   return new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function tonoTablero(
+  estado: ReturnType<typeof resumenCumplimientoRonda>['estado'],
+  demora: boolean,
+): keyof typeof TONO_CARD {
+  if (demora) return 'rose';
+  const t = tonoEstadoCumplimiento(estado);
+  if (t === 'indigo') return 'amber';
+  return t;
 }
 
 export default function RondasTablero({
@@ -44,6 +63,8 @@ export default function RondasTablero({
   filtro: string;
   onFiltro: (v: string) => void;
 }) {
+  const [abiertas, setAbiertas] = useState<Record<string, boolean>>({});
+
   const rows = useMemo(() => {
     const porObj = new Map<string, ObjetivoRonda[]>();
     for (const r of rondas) {
@@ -108,6 +129,10 @@ export default function RondasTablero({
     return { alDia, atencion, pendientes, total: rows.length };
   }, [rows, marcas, nowMs]);
 
+  const toggleRonda = (id: string) => {
+    setAbiertas((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-2 py-16 text-slate-400 text-sm font-bold">
@@ -171,21 +196,43 @@ export default function RondasTablero({
                     </p>
                   )}
                 </div>
+                <p className="text-[10px] font-bold text-slate-400">
+                  {rondasObj.length} circuito{rondasObj.length === 1 ? '' : 's'}
+                </p>
               </div>
-              <div className="divide-y divide-slate-50">
+              <div className="p-3 space-y-2">
                 {rondasObj.map((ronda) => {
+                  const rid = String(ronda.id || ronda.nombre);
                   const res = resumenCumplimientoRonda({ ronda, marcas, nowMs });
                   const tiempos = resumenTiemposRonda(ronda);
                   const demora = evaluarDemoraRonda({ ronda, marcas, nowMs });
-                  const tono = demora ? 'rose' : tonoEstadoCumplimiento(res.estado);
+                  const tono = tonoTablero(res.estado, !!demora);
                   const activos = puntosActivos(ronda);
                   const marcasObj = marcas.filter((m) => m.objectiveId === ronda.objectiveId);
+                  const abierta = !!abiertas[rid];
+                  const etiqueta = demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado);
+
                   return (
-                    <div key={ronda.id || ronda.nombre} className="px-4 py-3 space-y-1">
-                      <div className="flex flex-wrap items-start gap-3">
+                    <div
+                      key={rid}
+                      className={`rounded-2xl border shadow-sm overflow-hidden transition-colors ${TONO_CARD[tono]}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleRonda(rid)}
+                        className="w-full text-left px-3.5 py-3 flex flex-wrap items-center gap-3 hover:brightness-[0.98] active:scale-[0.995] transition-all"
+                        aria-expanded={abierta}
+                      >
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-bold text-slate-800">{ronda.nombre}</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-black text-slate-900">{ronda.nombre}</p>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-black uppercase ${TONO_BADGE[tono]}`}
+                            >
+                              {etiqueta}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 mt-0.5 font-medium">
                             {res.puntosHechos}/{res.puntosActivos} puntos
                             {ronda.frecuenciaMinutos
                               ? ` · cada ${ronda.frecuenciaMinutos} min`
@@ -194,28 +241,34 @@ export default function RondasTablero({
                             {` · ~${tiempos.duracionEstimadaMinutos} min/vuelta`}
                             {' · '}última {fmtHora(res.ultimaMarcaMs)}
                           </p>
-                          <p className="text-[10px] text-slate-400 mt-0.5">
-                            {etiquetaDiasRonda(ronda.diasSemana)} · {etiquetaMedioRonda(ronda.medioDesplazamiento)}
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            {etiquetaDiasRonda(ronda.diasSemana)} ·{' '}
+                            {etiquetaMedioRonda(ronda.medioDesplazamiento)}
                           </p>
+                        </div>
+                        <ChevronDown
+                          size={18}
+                          className={`flex-shrink-0 text-slate-500 transition-transform ${abierta ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+
+                      {abierta && (
+                        <div className="px-3.5 pb-3.5 border-t border-black/5 bg-white/70">
                           {demora && (
-                            <p className="text-[11px] font-bold text-rose-700 mt-1 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 inline-block">
+                            <p className="text-[11px] font-bold text-rose-700 mt-3 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5 inline-block">
                               {demora.mensaje}
                             </p>
                           )}
+                          {activos.length > 0 ? (
+                            <RondaCircuitoStepper
+                              ronda={ronda}
+                              marcas={marcasObj}
+                              nowMs={nowMs}
+                            />
+                          ) : (
+                            <p className="text-[11px] text-slate-400 mt-3">Sin puntos activos.</p>
+                          )}
                         </div>
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-black uppercase ${TONO_CLS[tono]}`}
-                        >
-                          {demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado)}
-                        </span>
-                      </div>
-
-                      {activos.length > 0 && (
-                        <RondaCircuitoStepper
-                          ronda={ronda}
-                          marcas={marcasObj}
-                          nowMs={nowMs}
-                        />
                       )}
                     </div>
                   );

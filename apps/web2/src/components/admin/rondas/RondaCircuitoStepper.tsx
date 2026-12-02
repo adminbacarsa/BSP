@@ -92,17 +92,18 @@ export default function RondaCircuitoStepper({
           const demorado = esActual && demoraEn === p.id;
           const tramo = tiempos.tramos.find((t) => t.desdePuntoId === p.id);
 
+          // Verde = hecho a tiempo · Amarillo = siguiente / en ventana · Rojo = demora de tramo
           let circleCls =
             'bg-slate-200 text-slate-500 border-slate-300 shadow-sm';
           if (hecho) circleCls = 'bg-emerald-500 text-white border-emerald-500 shadow-md shadow-emerald-500/30';
           else if (demorado) circleCls = 'bg-rose-500 text-white border-rose-500 shadow-md shadow-rose-500/30 animate-pulse';
-          else if (esActual) circleCls = 'bg-indigo-500 text-white border-indigo-500 shadow-md shadow-indigo-500/30';
+          else if (esActual) circleCls = 'bg-amber-400 text-amber-950 border-amber-500 shadow-md shadow-amber-400/40';
 
           let lineCls = 'bg-slate-200';
           if (hecho && idx < activos.length - 1) {
             if (hechos.has(activos[idx + 1].id)) lineCls = 'bg-emerald-400';
             else if (demoraEn === activos[idx + 1].id) lineCls = 'bg-rose-400';
-            else if (activos[idx + 1].id === primerPendienteId) lineCls = 'bg-indigo-300';
+            else if (activos[idx + 1].id === primerPendienteId) lineCls = 'bg-amber-300';
           }
 
           return (
@@ -121,7 +122,7 @@ export default function RondaCircuitoStepper({
                       : demorado
                         ? 'text-rose-700'
                         : esActual
-                          ? 'text-indigo-700'
+                          ? 'text-amber-800'
                           : 'text-slate-500'
                   }`}
                 >
