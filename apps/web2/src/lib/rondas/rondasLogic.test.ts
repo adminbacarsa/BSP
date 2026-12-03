@@ -107,12 +107,21 @@ test('GPS acepta dentro del radio y rechaza lejos', () => {
 
 test('cumplimiento: pendiente sin marcas, en curso parcial, al día completo', () => {
   const ronda = rondaBase();
-  const now = Date.UTC(2026, 11, 1, 15, 0, 0);
+  // 00:30 AR (UTC-3) → dentro de la 1ª ventana de 120 min desde 00:00
+  const now = Date.UTC(2026, 11, 1, 3, 30, 0);
 
   const vacio = resumenCumplimientoRonda({ ronda, marcas: [], nowMs: now });
   assert.equal(vacio.estado, 'PENDIENTE');
   assert.equal(vacio.puntosActivos, 2);
   assert.equal(vacio.puntosHechos, 0);
+
+  // 09:00 AR sin marcas y frecuencia 60 desde 00:00 → atrasada
+  const atrasada = resumenCumplimientoRonda({
+    ronda: { ...ronda, frecuenciaMinutos: 60, horaInicio: '00:00' },
+    marcas: [],
+    nowMs: Date.UTC(2026, 11, 1, 12, 0, 0),
+  });
+  assert.equal(atrasada.estado, 'ATRASADA');
 
   const parcial = resumenCumplimientoRonda({
     ronda,

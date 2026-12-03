@@ -265,9 +265,11 @@ export function resumenCumplimientoRonda(input: {
 
   let estado: EstadoCumplimientoRonda;
   if (puntosHechos === 0) {
-    estado = 'PENDIENTE';
-    if (ventanaMs != null && ultimaMarcaMs == null) {
-      // sin marcas en la ventana: si la ronda exige frecuencia, sigue pendiente
+    // Con frecuencia: si ya pasó una ventana desde horaInicio (o 00:00) → atrasada (rojo).
+    const inicioMs = inicioPrimeraVueltaMs(ronda, input.nowMs);
+    if (ventanaMs != null && inicioMs != null && input.nowMs - inicioMs > ventanaMs) {
+      estado = 'ATRASADA';
+    } else {
       estado = 'PENDIENTE';
     }
   } else if (puntosHechos >= puntosActivosN) {
@@ -280,8 +282,6 @@ export function resumenCumplimientoRonda(input: {
     estado = 'INCOMPLETA';
   }
 
-  // Si hay frecuencia y nunca se completó y ya pasó más de una ventana desde… no tenemos
-  // “inicio de turno” acá: ATRASADA solo cuando hubo marcas viejas fuera de completa.
   if (
     ventanaMs != null &&
     puntosHechos > 0 &&
@@ -372,6 +372,45 @@ export function parseHoraHhMm(raw: string | null | undefined): { h: number; m: n
   const match = t.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
   if (!match) return null;
   return { h: Number(match[1]), m: Number(match[2]) };
+}
+
+/** Partes de fecha/hora en Argentina para un instante UTC. */
+export function partesFechaHoraAr(nowMs: number): {
+  y: number;
+  mo: number;
+  d: number;
+  h: number;
+  mi: number;
+} {
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const parts = fmt.formatToParts(new Date(nowMs));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+  return { y: get('year'), mo: get('month'), d: get('day'), h: get('hour'), mi: get('minute') };
+}
+
+/**
+ * Inicio de la primera vuelta del día operativo (horaInicio HH:mm AR, o 00:00 si hay frecuencia).
+ * null si la ronda no usa reloj de frecuencia.
+ */
+export function inicioPrimeraVueltaMs(
+  ronda: Pick<ObjetivoRonda, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined,
+  nowMs: number,
+): number | null {
+  const freq = ronda?.frecuenciaMinutos;
+  if (freq == null || Number(freq) <= 0) return null;
+  const ar = partesFechaHoraAr(nowMs);
+  const hhmm = parseHoraHhMm(ronda?.horaInicio || '00:00') || { h: 0, m: 0 };
+  // AR = UTC-3 fijo (sin DST). Construimos el instante UTC correspondiente.
+  const utcMs = Date.UTC(ar.y, ar.mo - 1, ar.d, hhmm.h + 3, hhmm.m, 0, 0);
+  return utcMs;
 }
 
 export function normalizarDiasSemana(raw: unknown): DiaSemanaRonda[] {
@@ -628,6 +667,27 @@ export function evaluarDemoraRonda(input: {
 
   const hechos = new Set(ultimaPorPunto.keys());
   if (hechos.size >= activos.length) return null;
+
+  // Nunca marcada: atrasada si pasó la frecuencia desde horaInicio / 00:00.
+  if (hechos.size === 0) {
+    const inicioMs = inicioPrimeraVueltaMs(ronda, input.nowMs);
+    const umbral =
+      freqMin != null && Number(freqMin) > 0
+        ? Number(freqMin)
+        : tiempos.umbralAlertaVueltaMinutos;
+    if (inicioMs != null && umbral > 0) {
+      const demoraMin = Math.floor((input.nowMs - inicioMs) / 60_000);
+      if (demoraMin > umbral) {
+        return {
+          tipo: 'VUELTA',
+          mensaje: `Ronda sin marcas hace ${demoraMin} min (debía iniciar ${ronda.horaInicio || '00:00'}; umbral ${umbral})`,
+          umbralMin: umbral,
+          demoraMin,
+        };
+      }
+    }
+    return null;
+  }
 
   // Demora de tramo: último punto hecho → siguiente pendiente
   let ultimoHechoIdx = -1;
