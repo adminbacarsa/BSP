@@ -1,8 +1,4 @@
 /**
- * Reexport: el flujo real abre la cámara del sistema (ImagePicker).
- * No usar CameraView/launchScanner acá — en estos builds no abre o queda negro.
+ * @deprecated Preferí `/rondas-escanear` (escáner en vivo + marca automática).
  */
-export {
-  capturarYDecodificarQrRonda,
-  escanearOCapturarQrRonda,
-} from './capturarQrRonda';
+export {};

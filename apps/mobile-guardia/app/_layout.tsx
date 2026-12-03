@@ -58,6 +58,10 @@ function RootNavigator() {
         <Stack.Screen name="play-capturas/[frame]" options={{ headerShown: false, title: 'Capturas' }} />
         <Stack.Screen name="contratos" options={{ title: 'Mis contratos' }} />
         <Stack.Screen name="rondas" options={{ title: 'Rondas' }} />
+        <Stack.Screen
+          name="rondas-escanear"
+          options={{ title: 'Escanear QR', presentation: 'fullScreenModal' }}
+        />
         <Stack.Screen name="device-blocked" options={{ title: 'Dispositivo' }} />
         <Stack.Screen name="activar" options={{ title: 'Activar' }} />
         <Stack.Screen name="empleado/activar" options={{ title: 'Activar' }} />

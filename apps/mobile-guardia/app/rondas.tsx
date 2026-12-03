@@ -15,7 +15,7 @@ import { useRondasObjetivo } from '../src/hooks/useRondasObjetivo';
 import { heroShift, isShiftInProgress } from '../src/lib/shifts';
 import { getPortalCallables } from '../src/lib/portal';
 import { mapPortalCallableError } from '../src/lib/mapPortalCallableError';
-import { leerCoordsRonda, watchCoordsRonda } from '../src/lib/rondaLocation';
+import { watchCoordsRonda } from '../src/lib/rondaLocation';
 import { puntosActivosApp, type ObjetivoRondaApp } from '../src/lib/rondaTipos';
 import { CommandButton } from '../src/components/ui/CommandButton';
 import { CommandCard } from '../src/components/ui/CommandCard';
@@ -25,7 +25,7 @@ import { radius, spacing } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
-import { extraerPayloadQrRonda, RONDA_QR_MARCA_URL } from '../src/lib/rondaQrPayload';
+import { setRondaScanListener } from '../src/lib/rondaScanBridge';
 
 const TICK_MIN_MS = 12_000;
 
@@ -317,107 +317,28 @@ function RondasScreenContent() {
     }
   };
 
-  const aplicarPayloadQr = async (raw: string) => {
-    const payload = extraerPayloadQrRonda(raw) || raw.trim();
-    if (!sesionId) {
-      appAlert('Ronda', 'Primero iniciá la ronda.');
-      return;
-    }
-    if (!payload) {
-      appAlert('QR', 'No pude leer un QR de ronda válido.');
-      return;
-    }
-    setBusy(true);
-    setMsg('');
-    try {
-      let coords: { lat: number; lng: number } | null = null;
-      try {
-        coords = await leerCoordsRonda();
-      } catch {
-        coords = null;
-      }
-
-      // Mismo endpoint que el sticker web; si falla, callable autenticado.
-      let data: {
-        ok?: boolean;
-        puntosHechos?: string[];
-        estado?: string;
-        puntoNombre?: string | null;
-        mensaje?: string | null;
-        validacion?: string;
-        error?: string;
-        marca?: { puntoNombre?: string } | null;
-      } | null = null;
-
-      try {
-        const httpRes = await fetch(RONDA_QR_MARCA_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({
-            p: payload,
-            sesionId,
-            canal: 'APP',
-            ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-          }),
-        });
-        data = (await httpRes.json()) as typeof data;
-      } catch {
-        data = null;
-      }
-
-      if (!data || data.ok == null) {
-        const res = await getPortalCallables().rondaSesionQr({
-          sesionId,
-          qrPayload: payload,
-          ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-          canal: 'APP',
-        });
-        data = res.data;
-      }
-
-      setPuntosHechos(data.puntosHechos || []);
-      setSesionEstado(data.estado || '');
-      const nombre = data.marca?.puntoNombre || data.puntoNombre;
-      if (data.ok && nombre) {
-        setMsg(`OK: ${nombre}`);
-      } else {
-        setMsg(data.mensaje || data.error || `Validación: ${data.validacion || '—'}`);
-      }
-      if (data.estado === 'COMPLETA') {
+  useEffect(() => {
+    setRondaScanListener((result) => {
+      setPuntosHechos(result.puntosHechos || []);
+      if (result.estado) setSesionEstado(result.estado);
+      setMsg(result.mensaje);
+      if (result.estado === 'COMPLETA') {
         detenerWatch();
-        setMsg('Circuito completo');
+        setMsg(result.mensaje || 'Circuito completo');
       }
-    } catch (e) {
-      const text = mapPortalCallableError(e);
-      setMsg(text);
-      appAlert('QR', text);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
+    return () => setRondaScanListener(null);
+  }, [detenerWatch]);
 
-  const onAbrirScanner = async () => {
+  const onAbrirScanner = () => {
     if (!sesionId) {
       appAlert('Ronda', 'Primero iniciá la ronda.');
       return;
     }
-    setBusy(true);
-    setMsg('');
-    try {
-      // Cámara del sistema (ImagePicker). No importar expo-camera al montar /rondas.
-      const { escanearOCapturarQrRonda } = await import('../src/lib/capturarQrRonda');
-      const cap = await escanearOCapturarQrRonda();
-      if (!cap.ok) {
-        if (!cap.cancelled) {
-          setMsg(cap.error);
-          appAlert('QR', cap.error);
-        }
-        return;
-      }
-      await aplicarPayloadQr(cap.payload);
-    } finally {
-      setBusy(false);
-    }
+    router.push({
+      pathname: '/rondas-escanear',
+      params: { sesionId },
+    });
   };
 
   const scrollBottomPad = Math.max(insets.bottom, 12) + 24;
@@ -622,14 +543,14 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Abrí la cámara, enfocá el sticker del punto y confirmá. La app lee el QR sola.
+                    Abrí el escáner, apuntá al sticker y se marca solo (sin sacar foto).
                   </Text>
                   <CommandButton
-                    label="Abrir cámara QR"
+                    label="Escanear QR"
                     variant="primary"
                     loading={busy}
                     disabled={busy}
-                    onPress={() => void onAbrirScanner()}
+                    onPress={onAbrirScanner}
                   />
                 </CommandCard>
               ) : null}
