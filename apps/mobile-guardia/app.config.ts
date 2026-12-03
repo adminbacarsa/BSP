@@ -31,7 +31,7 @@ const config: ExpoConfig = {
       NSLocationWhenInUseUsageDescription:
         'COSP Guardia usa tu ubicación para validar la fichada en el puesto de trabajo.',
       NSCameraUsageDescription:
-        'COSP Guardia usa la cámara para adjuntar certificados médicos a tus novedades.',
+        'COSP Guardia usa la cámara para escanear QR de ronda y adjuntar certificados médicos.',
       NSPhotoLibraryUsageDescription:
         'COSP Guardia accede a tus fotos para adjuntar certificados a novedades de ausencia.',
     },
@@ -113,7 +113,15 @@ const config: ExpoConfig = {
         photosPermission:
           'COSP Guardia accede a tus fotos para adjuntar certificados a novedades de ausencia.',
         cameraPermission:
-          'COSP Guardia usa la cámara para adjuntar certificados médicos a tus novedades.',
+          'COSP Guardia usa la cámara para escanear QR de ronda y adjuntar certificados médicos.',
+      },
+    ],
+    [
+      'expo-camera',
+      {
+        cameraPermission:
+          'COSP Guardia usa la cámara para escanear el QR de los puntos de ronda.',
+        recordAudioAndroid: false,
       },
     ],
     [

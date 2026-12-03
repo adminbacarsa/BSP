@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { payloadQrPunto } from '@/lib/rondas/rondasLogic';
+import { urlQrPunto } from '@/lib/rondas/rondasLogic';
 
 export type StickerQrRondaInput = {
   empresaId: string;
@@ -24,7 +24,8 @@ function cortar(ctx: CanvasRenderingContext2D, texto: string, maxWidth: number):
 
 /** PNG del sticker: título del punto + descripción + imagen QR. */
 export async function generarStickerQrRondaPng(input: StickerQrRondaInput): Promise<Blob> {
-  const raw = payloadQrPunto({
+  // Sticker = URL del endpoint (cámara del celu → marca web; App lee la misma URL).
+  const raw = urlQrPunto({
     empresaId: input.empresaId,
     objectiveId: input.objectiveId,
     puntoId: input.puntoId,
@@ -71,7 +72,7 @@ export async function generarStickerQrRondaPng(input: StickerQrRondaInput): Prom
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '20px system-ui, Segoe UI, sans-serif';
-  ctx.fillText('COSP · Ronda de control', W / 2, qrY + qrSize + 50);
+  ctx.fillText('COSP · Escaneá con la cámara', W / 2, qrY + qrSize + 50);
   ctx.font = '18px system-ui, Segoe UI, sans-serif';
   ctx.fillText('No compartir fuera del puesto', W / 2, qrY + qrSize + 80);
 

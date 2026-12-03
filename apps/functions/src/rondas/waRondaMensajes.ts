@@ -1,10 +1,11 @@
 /**
- * Copy de WhatsApp para rondas. Preferir texto del QR sobre foto.
+ * Copy de WhatsApp para rondas.
+ * QR ya no se pega en WA: sticker = URL → endpoint / App con cámara.
  * Sin dependencias de Admin SDK (testeable).
  */
 
 export const WA_RONDA_QR_HINT =
-  'Para un punto con QR, pegá el texto del código (empieza con COSP-RONDA|). Es más confiable que mandar foto.';
+  'Para un punto con QR: escaneá el sticker con la cámara del celular (se abre el link) o usá la App COSP Guardia → Rondas.';
 
 export function textoPideAyudaRonda(raw: string): boolean {
   const t = String(raw || '')
@@ -26,11 +27,10 @@ export function textoPideAyudaRonda(raw: string): boolean {
 
 export function msgAyudaRonda(): string {
   return [
-    'Ronda por WhatsApp (grupo SP o chat 1:1):',
+    'Ronda por WhatsApp (grupo SP):',
     '1) Escribí «ronda» para iniciar (turno con este teléfono + circuito en el objetivo).',
     '2) Compartí ubicación en vivo mientras recorrés.',
     `3) ${WA_RONDA_QR_HINT}`,
-    'También podés iniciar desde la App COSP Guardia.',
   ].join('\n');
 }
 
@@ -92,7 +92,7 @@ export function msgSinSesion(): string {
 export function msgQrIllegibleFoto(): string {
   return [
     'No pude leer un QR de ronda en la foto.',
-    'Pegá el texto del código (COSP-RONDA|v1|…). Es más confiable que la foto.',
+    'Escaneá el sticker con la cámara del celular (abre el link) o usá la App COSP Guardia.',
   ].join(' ');
 }
 
@@ -119,7 +119,7 @@ export function msgPuntoMarcadoQr(input: {
   ok: boolean;
 }): string {
   if (!input.ok) {
-    return input.mensajeError || 'No se pudo validar el QR para esta ronda. Revisá que sea el texto COSP-RONDA|… del punto.';
+    return input.mensajeError || 'No se pudo validar el QR para esta ronda. Escaneá el sticker del punto o usá la App.';
   }
   if (input.completa) {
     return `Circuito completo. Punto: ${input.puntoNombre}.`;

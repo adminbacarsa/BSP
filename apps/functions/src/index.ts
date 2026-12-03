@@ -4703,4 +4703,5 @@ export {
 } from './rondas/rondaSesionCallables';
 export { onWaCloudInboxRonda } from './rondas/onWaCloudInboxRonda';
 export { waBridgeRonda } from './rondas/waBridgeRondaHttp';
+export { rondaQrMarca } from './rondas/rondaQrMarcaHttp';
 export { scheduledRondaDemoras } from './rondas/scheduledRondaDemoras';

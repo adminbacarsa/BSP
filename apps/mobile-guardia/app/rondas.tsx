@@ -26,6 +26,8 @@ import { radius, spacing } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
+import { RondaQrScanner } from '../src/components/RondaQrScanner';
+import { extraerPayloadQrRonda, RONDA_QR_MARCA_URL } from '../src/lib/rondaQrPayload';
 
 const TICK_MIN_MS = 12_000;
 
@@ -114,6 +116,7 @@ function RondasScreenContent() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [qrText, setQrText] = useState('');
+  const [scanOpen, setScanOpen] = useState(false);
 
   const watchRef = useRef<LocationSubscription | null>(null);
   const lastTickRef = useRef(0);
@@ -270,18 +273,19 @@ function RondasScreenContent() {
     }
   };
 
-  const onEnviarQr = async () => {
-    const payload = qrText.trim();
+  const aplicarPayloadQr = async (raw: string) => {
+    const payload = extraerPayloadQrRonda(raw) || raw.trim();
     if (!sesionId) {
       appAlert('Ronda', 'Primero iniciá la ronda.');
       return;
     }
     if (!payload) {
-      appAlert('QR', 'Pegá el texto del código QR del punto.');
+      appAlert('QR', 'No pude leer un QR de ronda válido.');
       return;
     }
     setBusy(true);
     setMsg('');
+    setScanOpen(false);
     try {
       let coords: { lat: number; lng: number } | null = null;
       try {
@@ -289,20 +293,53 @@ function RondasScreenContent() {
       } catch {
         coords = null;
       }
-      const res = await getPortalCallables().rondaSesionQr({
-        sesionId,
-        qrPayload: payload,
-        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
-        canal: 'APP',
-      });
-      const data = res.data;
+
+      // Mismo endpoint que el sticker web; si falla, callable autenticado.
+      let data: {
+        ok?: boolean;
+        puntosHechos?: string[];
+        estado?: string;
+        puntoNombre?: string | null;
+        mensaje?: string | null;
+        validacion?: string;
+        error?: string;
+        marca?: { puntoNombre?: string } | null;
+      } | null = null;
+
+      try {
+        const httpRes = await fetch(RONDA_QR_MARCA_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            p: payload,
+            sesionId,
+            canal: 'APP',
+            ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+          }),
+        });
+        data = (await httpRes.json()) as typeof data;
+      } catch {
+        data = null;
+      }
+
+      if (!data || data.ok == null) {
+        const res = await getPortalCallables().rondaSesionQr({
+          sesionId,
+          qrPayload: payload,
+          ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+          canal: 'APP',
+        });
+        data = res.data;
+      }
+
       setPuntosHechos(data.puntosHechos || []);
       setSesionEstado(data.estado || '');
-      if (data.ok && data.marca) {
-        setMsg(`OK: ${data.marca.puntoNombre}`);
+      const nombre = data.marca?.puntoNombre || data.puntoNombre;
+      if (data.ok && nombre) {
+        setMsg(`OK: ${nombre}`);
         setQrText('');
       } else {
-        setMsg(data.mensaje || `Validación: ${data.validacion}`);
+        setMsg(data.mensaje || data.error || `Validación: ${data.validacion || '—'}`);
       }
       if (data.estado === 'COMPLETA') {
         detenerWatch();
@@ -315,6 +352,10 @@ function RondasScreenContent() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const onEnviarQr = async () => {
+    await aplicarPayloadQr(qrText);
   };
 
   const scrollBottomPad = Math.max(insets.bottom, 12) + 24;
@@ -517,15 +558,22 @@ function RondasScreenContent() {
               </CommandCard>
 
               {trackActivo ? (
-                <CommandCard title="Marcar con QR (texto)">
+                <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Si el punto pide QR, pegá el texto del código (o el que te muestre el sticker). El
-                    GPS sigue marcando solo los puntos que aceptan ubicación.
+                    Escaneá el sticker del punto. Sin app, la cámara del celular abre el mismo link
+                    web. El GPS sigue marcando los puntos que aceptan ubicación.
                   </Text>
+                  <CommandButton
+                    label="Abrir cámara"
+                    variant="primary"
+                    loading={busy}
+                    disabled={busy}
+                    onPress={() => setScanOpen(true)}
+                  />
                   <TextInput
                     value={qrText}
                     onChangeText={setQrText}
-                    placeholder="COSPRONDA|v1|…"
+                    placeholder="Pegá URL o COSP-RONDA|… (opcional)"
                     placeholderTextColor={palette.onSurfaceMuted}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -539,8 +587,8 @@ function RondasScreenContent() {
                     ]}
                   />
                   <CommandButton
-                    label="Enviar QR"
-                    variant="primary"
+                    label="Enviar pegado"
+                    variant="secondary"
                     loading={busy}
                     disabled={busy || !qrText.trim()}
                     onPress={() => void onEnviarQr()}
@@ -551,6 +599,13 @@ function RondasScreenContent() {
           )}
         </ScrollView>
       </SafeAreaView>
+      <RondaQrScanner
+        visible={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onPayload={(payload) => {
+          void aplicarPayloadQr(payload);
+        }}
+      />
     </>
   );
 }

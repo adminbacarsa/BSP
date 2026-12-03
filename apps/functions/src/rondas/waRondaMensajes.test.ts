@@ -23,14 +23,14 @@ describe('textoPideAyudaRonda', () => {
 });
 
 describe('mensajes WA ronda', () => {
-  it('prefieren texto QR sobre foto', () => {
-    assert.match(msgAyudaRonda(), /COSP-RONDA/);
-    assert.match(msgAyudaRonda(), /grupo SP|App COSP/i);
-    assert.match(msgAyudaRonda(), /más confiable que mandar foto|texto del código/i);
-    assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA/);
-    assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /foto del QR/i);
-    assert.match(msgYaActiva('Perímetro', 12), /COSP-RONDA/);
-    assert.match(msgQrIllegibleFoto(), /Pegá el texto/);
+  it('apuntan a sticker cámara / App, no a pegar texto en WA', () => {
+    assert.match(msgAyudaRonda(), /cámara|App COSP/i);
+    assert.match(msgAyudaRonda(), /grupo SP|ubicación en vivo/i);
+    assert.doesNotMatch(msgAyudaRonda(), /pegá el texto/i);
+    assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /cámara|App COSP/i);
+    assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA\|/);
+    assert.match(msgYaActiva('Perímetro', 12), /cámara|App COSP/i);
+    assert.match(msgQrIllegibleFoto(), /cámara|App COSP/i);
     assert.doesNotMatch(msgSinTurno(), /Libro/i);
     assert.doesNotMatch(msgSinSesion(), /Libro/i);
   });
@@ -51,6 +51,7 @@ describe('mensajes WA ronda', () => {
   });
 
   it('hint compartido no vacío', () => {
-    assert.ok(WA_RONDA_QR_HINT.includes('COSP-RONDA'));
+    assert.ok(WA_RONDA_QR_HINT.length > 20);
+    assert.match(WA_RONDA_QR_HINT, /cámara|App/i);
   });
 });

@@ -2,7 +2,7 @@
 export type ModoPuntoRonda = 'qr' | 'gps' | 'qr_o_gps' | 'qr_y_gps';
 
 /** Canal por el que el guardia marcó el punto. */
-export type CanalMarcaRonda = 'APP' | 'WA' | 'LIBRO';
+export type CanalMarcaRonda = 'APP' | 'WA' | 'LIBRO' | 'WEB';
 
 export type ValidacionMarcaRonda =
   | 'OK'

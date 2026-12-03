@@ -15,6 +15,7 @@ import {
   resolverPhoneEmpleado,
   rondaDefaultDelObjetivo,
 } from './rondaSesionPersist';
+import { extraerPayloadQrRonda } from './rondasLogic';
 import type { CanalMarcaRonda } from './rondasTypes';
 
 function assertAuth(context: functions.https.CallableContext): string {
@@ -31,7 +32,7 @@ function claimEmpresa(context: functions.https.CallableContext): string {
 
 function canalDe(raw: unknown): CanalMarcaRonda {
   const v = String(raw || '').toUpperCase();
-  if (v === 'APP' || v === 'WA' || v === 'LIBRO') return v;
+  if (v === 'APP' || v === 'WA' || v === 'LIBRO' || v === 'WEB') return v;
   return 'APP';
 }
 
@@ -171,7 +172,9 @@ export const rondaSesionQr = functions
     assertAuth(context);
     const db = admin.firestore();
     const sesionId = String(data?.sesionId || '').trim();
-    const qrPayload = String(data?.qrPayload || '').trim();
+    const qrPayload =
+      extraerPayloadQrRonda(String(data?.qrPayload || data?.qrUrl || ''))
+      || String(data?.qrPayload || '').trim();
     const canal = canalDe(data?.canal);
     const lat = data?.lat != null ? Number(data.lat) : NaN;
     const lng = data?.lng != null ? Number(data.lng) : NaN;

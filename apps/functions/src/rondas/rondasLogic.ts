@@ -104,6 +104,10 @@ export function etiquetaModoPunto(modo: ModoPuntoRonda): string {
   }
 }
 
+/** Base pública del endpoint de marca por QR (sin app). Override con env en build si hace falta. */
+export const RONDA_QR_MARCA_BASE_URL =
+  'https://us-central1-comtroldata.cloudfunctions.net/rondaQrMarca';
+
 export function payloadQrPunto(input: {
   empresaId: string;
   objectiveId: string;
@@ -120,6 +124,21 @@ export function payloadQrPunto(input: {
   return [QR_RONDA_PREFIX, 'v1', empresaId, objectiveId, puntoId, qrToken].join('|');
 }
 
+/** URL que va en el sticker: la cámara del celu abre el endpoint. */
+export function urlQrPunto(
+  input: {
+    empresaId: string;
+    objectiveId: string;
+    puntoId: string;
+    qrToken: string;
+  },
+  baseUrl: string = RONDA_QR_MARCA_BASE_URL,
+): string {
+  const payload = payloadQrPunto(input);
+  const base = String(baseUrl || RONDA_QR_MARCA_BASE_URL).replace(/\?$/, '');
+  return `${base}?p=${encodeURIComponent(payload)}`;
+}
+
 export function parsePayloadQrPunto(raw: string): {
   empresaId: string;
   objectiveId: string;
@@ -132,6 +151,48 @@ export function parsePayloadQrPunto(raw: string): {
   const [, , empresaId, objectiveId, puntoId, qrToken] = parts;
   if (!empresaId || !objectiveId || !puntoId || !qrToken) return null;
   return { empresaId, objectiveId, puntoId, qrToken };
+}
+
+/**
+ * Acepta payload crudo COSP-RONDA|… o URL del endpoint (?p=… / ?payload=…).
+ * Usar en stickers, App (cámara) y WA.
+ */
+export function extraerPayloadQrRonda(raw: string): string | null {
+  const t = String(raw || '').trim();
+  if (!t) return null;
+  if (parsePayloadQrPunto(t)) return t;
+
+  const tryParam = (value: string | null | undefined): string | null => {
+    if (!value) return null;
+    let v = value;
+    try {
+      v = decodeURIComponent(value);
+    } catch {
+      /* keep */
+    }
+    return parsePayloadQrPunto(v) ? v : null;
+  };
+
+  try {
+    const u = new URL(t);
+    const fromQuery =
+      tryParam(u.searchParams.get('p'))
+      || tryParam(u.searchParams.get('payload'))
+      || tryParam(u.searchParams.get('qr'));
+    if (fromQuery) return fromQuery;
+  } catch {
+    /* no es URL absoluta */
+  }
+
+  const q = t.match(/[?&](?:p|payload|qr)=([^&\s#]+)/i);
+  if (q?.[1]) {
+    const fromEmbed = tryParam(q[1]);
+    if (fromEmbed) return fromEmbed;
+  }
+
+  const m = t.match(/COSP-RONDA\|v1\|[^|\s]+\|[^|\s]+\|[^|\s]+\|[^|\s]+/);
+  if (m?.[0] && parsePayloadQrPunto(m[0])) return m[0];
+  return null;
 }
 
 /**
@@ -763,7 +824,8 @@ export function validarMarcaPunto(input: {
   const modo = punto.modo || 'qr_o_gps';
   let qrOk = false;
   if (input.qrPayload) {
-    const parsed = parsePayloadQrPunto(input.qrPayload);
+    const payload = extraerPayloadQrRonda(input.qrPayload) || input.qrPayload;
+    const parsed = parsePayloadQrPunto(payload);
     qrOk = !!(
       parsed
       && parsed.empresaId === String(input.empresaId || '').trim()

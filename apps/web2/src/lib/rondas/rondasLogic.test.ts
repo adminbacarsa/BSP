@@ -12,6 +12,9 @@ import {
   parseHoraHhMm,
   parsePayloadQrPunto,
   payloadQrPunto,
+  urlQrPunto,
+  extraerPayloadQrRonda,
+  RONDA_QR_MARCA_BASE_URL,
   puntoEnRadio,
   puntosActivos,
   evaluarDemoraRonda,
@@ -84,6 +87,15 @@ test('el QR serializa y parsea el punto', () => {
     qrToken: 'ABC123',
   });
   assert.equal(raw, 'COSP-RONDA|v1|bacarsa|obj-1|p1|ABC123');
+  const url = urlQrPunto({
+    empresaId: 'bacarsa',
+    objectiveId: 'obj-1',
+    puntoId: 'p1',
+    qrToken: 'ABC123',
+  });
+  assert.ok(url.startsWith(RONDA_QR_MARCA_BASE_URL));
+  assert.equal(extraerPayloadQrRonda(url), raw);
+  assert.equal(extraerPayloadQrRonda(raw), raw);
   const parsed = parsePayloadQrPunto(raw);
   assert.deepEqual(parsed, {
     empresaId: 'bacarsa',

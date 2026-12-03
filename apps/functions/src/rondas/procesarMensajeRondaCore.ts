@@ -20,7 +20,7 @@ import {
   persistirSesionYMarcas,
 } from './rondaSesionPersist';
 import { descargarMediaWaCloud } from './waCloudMedia';
-import { parsePayloadQrPunto, puntosActivos } from './rondasLogic';
+import { extraerPayloadQrRonda, parsePayloadQrPunto, puntosActivos } from './rondasLogic';
 import {
   msgAyudaRonda,
   msgPuntoMarcadoGps,
@@ -177,7 +177,7 @@ export function esCandidatoRondaWa(input: {
   const type = String(input.type || '').toLowerCase();
   const text = String(input.text || '').trim();
   if (textoPideAyudaRonda(text) || textoIntencionIniciarRonda(text)) return true;
-  if (text && parsePayloadQrPunto(text)) return true;
+  if (text && (parsePayloadQrPunto(text) || extraerPayloadQrRonda(text))) return true;
   if (type === 'location' || input.hasLocation) return true;
   if (type === 'image') return true;
   return false;
@@ -328,11 +328,16 @@ export async function procesarMensajeRondaCore(
     };
   }
 
-  let qrPayload = String(input.qrPayload || '').trim();
+  let qrPayload =
+    extraerPayloadQrRonda(String(input.qrPayload || ''))
+    || String(input.qrPayload || '').trim();
   let qrFuente: 'texto' | 'imagen' | 'bridge' | '' = qrPayload ? 'bridge' : '';
-  if (!qrPayload && text && parsePayloadQrPunto(text)) {
-    qrPayload = text.trim();
-    qrFuente = 'texto';
+  if (!qrPayload && text) {
+    const fromText = extraerPayloadQrRonda(text);
+    if (fromText) {
+      qrPayload = fromText;
+      qrFuente = 'texto';
+    }
   } else if (!qrPayload && type === 'image' && mediaId) {
     const media = await descargarMediaWaCloud(db, { empresaId, mediaId });
     if (media?.buffer) {
@@ -340,7 +345,7 @@ export async function procesarMensajeRondaCore(
       if (rgba) {
         const decoded = leerQr(rgba);
         if (decoded) {
-          qrPayload = decoded.trim();
+          qrPayload = extraerPayloadQrRonda(decoded) || decoded.trim();
           qrFuente = 'imagen';
         }
       }

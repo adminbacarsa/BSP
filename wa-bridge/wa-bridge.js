@@ -181,11 +181,18 @@ function textoAyudaRonda(raw) {
 }
 
 function textoQrRonda(raw) {
-  return /^COSP-RONDA\|/i.test(String(raw || '').trim());
+  const t = String(raw || '').trim();
+  if (/^COSP-RONDA\|/i.test(t)) return true;
+  // Sticker nuevo = URL del endpoint; aún se acepta si alguien lo pega al grupo.
+  if (/rondaQrMarca/i.test(t) && /[?&]p=/i.test(t)) return true;
+  if (/COSP-RONDA\|v1\|/i.test(t)) return true;
+  return false;
 }
 
 async function llamarMotorRonda(payload) {
   if (!RONDA_ON || !RONDA_URL || !EMPRESA_ID) return null;
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 20_000) : null;
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (RONDA_SECRET) headers['x-wa-bridge-secret'] = RONDA_SECRET;
@@ -193,6 +200,7 @@ async function llamarMotorRonda(payload) {
       method: 'POST',
       headers,
       body: JSON.stringify({ empresaId: EMPRESA_ID, ...payload }),
+      ...(ac ? { signal: ac.signal } : {}),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -203,7 +211,24 @@ async function llamarMotorRonda(payload) {
   } catch (e) {
     console.warn('[ronda] fail', e.message || e);
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+}
+
+/** Desenvuelve ephemeral/viewOnce: si queda vacío suele ser Bad MAC / no descifrado. */
+function contenidoMensaje(msg) {
+  let m = msg?.message || null;
+  if (!m) return null;
+  for (let i = 0; i < 4 && m; i++) {
+    if (m.ephemeralMessage?.message) { m = m.ephemeralMessage.message; continue; }
+    if (m.viewOnceMessage?.message) { m = m.viewOnceMessage.message; continue; }
+    if (m.viewOnceMessageV2?.message) { m = m.viewOnceMessageV2.message; continue; }
+    if (m.documentWithCaptionMessage?.message) { m = m.documentWithCaptionMessage.message; continue; }
+    if (m.templateMessage?.hydratedTemplate?.hydratedContentText != null) break;
+    break;
+  }
+  return m;
 }
 
 /** Respuesta de ronda: privada al guardia (aunque WA_RESPONDER=0). */
@@ -289,6 +314,8 @@ const monitoredGroups = new Set();
 const phonesPlataforma = new Set(); // teléfonos de empleados/turnos que mandó Modo Rápido
 let   connected       = false;
 let   sock            = null; // instancia Baileys — compartida con los endpoints HTTP
+let   startingWA      = false;
+let   reconnectTimer  = null;
 let   lastQR          = null; // último QR recibido (para el endpoint /qr del browser)
 const lidToPhone      = {};   // LID numérico → teléfono real (ej: "80629488218268" → "3516294882")
 loadLidMap();
@@ -308,6 +335,11 @@ app.get('/status', (req, res) => {
     monitored: [...monitoredGroups],
     phonesPlataforma: phonesPlataforma.size,
     startedAt: STARTED_AT,
+    ronda: {
+      on: RONDA_ON,
+      empresaId: EMPRESA_ID || null,
+      urlConfigured: Boolean(RONDA_URL),
+    },
   });
 });
 
@@ -507,6 +539,17 @@ app.post('/monitor', (req, res) => {
   res.json({ ok: true, monitored: [...monitoredGroups] });
 });
 
+/** Soft restart de la sesión Baileys (misma auth). Sirve tras Bad MAC / reconexiones. */
+app.post('/reiniciar-socket', async (req, res) => {
+  try {
+    console.log('[reiniciar-socket] pedido HTTP');
+    await startWA();
+    res.json({ ok: true, connected, monitored: [...monitoredGroups] });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message || String(e) });
+  }
+});
+
 // Endpoint para registrar manualmente un mapeo LID→teléfono
 // cuando contacts.upsert no llega (contacto no está en la agenda del celular bridge)
 app.post('/lid-map', (req, res) => {
@@ -609,21 +652,34 @@ app.post('/sync-phones', async (req, res) => {
 });
 
 // ── WhatsApp con Baileys ──────────────────────────────────
+async function endSockQuiet() {
+  const prev = sock;
+  sock = null;
+  if (!prev) return;
+  try { prev.ev.removeAllListeners(); } catch (_) { /* ignore */ }
+  try { prev.end(undefined); } catch (_) { /* ignore */ }
+}
+
 async function startWA() {
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-  const { version }          = await fetchLatestBaileysVersion();
+  if (startingWA) return;
+  startingWA = true;
+  try {
+    await endSockQuiet();
+    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    const { version }          = await fetchLatestBaileysVersion();
 
-  sock = makeWASocket({
-    version,
-    logger: pino({ level: 'silent' }),
-    auth:   state,
-    printQRInTerminal:    false,
-    syncFullHistory:      false,
-    getMessage:           async () => undefined,  // no bajar historial
-    shouldSyncHistoryMessage: () => false,
-  });
+    sock = makeWASocket({
+      version,
+      logger: pino({ level: 'silent' }),
+      auth:   state,
+      printQRInTerminal:    false,
+      syncFullHistory:      false,
+      markOnlineOnConnect:  false,
+      getMessage:           async () => undefined,  // no bajar historial
+      shouldSyncHistoryMessage: () => false,
+    });
 
-  sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', saveCreds);
 
   // Mapa LID → teléfono real desde la agenda de contactos
   sock.ev.on('contacts.upsert', contacts => {
@@ -674,8 +730,12 @@ async function startWA() {
       connected = false;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code !== DisconnectReason.loggedOut) {
-        console.log('Reconectando…');
-        startWA();
+        console.log(`Reconectando… (code=${code ?? 'n/a'})`);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          startWA().catch((e) => console.warn('startWA fail', e.message || e));
+        }, 2500);
       } else {
         console.log('Sesión cerrada. Borrá .wa_auth y reiniciá.');
       }
@@ -712,10 +772,30 @@ async function startWA() {
       if (isLid && !phone) console.log(`  ⚠ LID sin mapa aún: ${rawId} (${pushName}) — esperando sync de contactos`);
       if (phone) recordarJidGuardia(phone, senderJid);
 
+      const contenido = contenidoMensaje(msg);
+      // Bad MAC / sesión rota: Baileys emite el upsert sin cuerpo legible.
+      if (!contenido) {
+        anotarBitacora({
+          id: msg.key.id,
+          ts: ((msg.messageTimestamp || 0) * 1000) || Date.now(),
+          time: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }),
+          name: pushName,
+          phone,
+          group: groupName,
+          groupId: jid,
+          que: 'No descifrado',
+          text: msg.key.fromMe ? '(fromMe sin cuerpo)' : '',
+          cuenta: false,
+          motivo: 'Bad MAC o clave de grupo desfasada — reiniciar bridge o re-vincular QR',
+        });
+        console.warn(`  [nodecrypt] ${groupName} | ${pushName} fromMe=${!!msg.key.fromMe} id=${msg.key.id}`);
+        continue;
+      }
+
       // Cuando WhatsApp renueva la clave del grupo, el mensaje real viaja junto con un
       // senderKeyDistributionMessage (a veces como primera clave). El tipo es el del contenido real;
       // solo si no hay otro contenido es un mensaje de protocolo.
-      const clavesMsg       = Object.keys(msg.message || {});
+      const clavesMsg       = Object.keys(contenido || {});
       const msgType         = clavesMsg.find((k) => k !== 'senderKeyDistributionMessage' && k !== 'messageContextInfo')
                            || clavesMsg[0] || '';
       const hasPhoto        = msgType === 'imageMessage';
@@ -735,7 +815,7 @@ async function startWA() {
       }
 
       if (hasLocation) {
-        const loc = msg.message?.locationMessage || msg.message?.liveLocationMessage;
+        const loc = contenido?.locationMessage || contenido?.liveLocationMessage;
         if (loc) {
           locationData = {
             lat:      loc.degreesLatitude,
@@ -746,18 +826,32 @@ async function startWA() {
         }
       }
 
-      const text = msg.message?.conversation
-                || msg.message?.imageMessage?.caption
-                || msg.message?.extendedTextMessage?.text
-                || msg.message?.locationMessage?.name
+      const text = contenido?.conversation
+                || contenido?.imageMessage?.caption
+                || contenido?.extendedTextMessage?.text
+                || contenido?.locationMessage?.name
                 || '';
 
-      // Ronda (grupo SP): «ronda», ayuda, texto COSP-RONDA|… → motor Cloud Functions + DM.
+      // Ronda (grupo SP): «ronda», ayuda, texto COSP-RONDA|… → motor Cloud Functions + DM al guardia.
       const esRondaTexto =
         RONDA_ON
         && (textoIntencionRonda(text) || textoAyudaRonda(text) || textoQrRonda(text));
       if (esRondaTexto) {
         guardarRaw(msg);
+        // Bitácora antes del POST: si la function cuelga, igual se ve el ingreso.
+        anotarBitacora({
+          id: msg.key.id,
+          ts: ((msg.messageTimestamp || 0) * 1000) || Date.now(),
+          time: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }),
+          name: pushName,
+          phone,
+          group: groupName,
+          groupId: jid,
+          que: 'Ronda',
+          text: String(text || '').slice(0, 140),
+          cuenta: true,
+          motivo: 'procesando',
+        });
         const dest = jidDelGuardia(phone, senderJid);
         const rondaRes = await llamarMotorRonda({
           phone,
@@ -778,20 +872,10 @@ async function startWA() {
             'No pude procesar la ronda. Probá «ayuda ronda» o la App COSP Guardia.',
           );
         }
-        anotarBitacora({
-          id: msg.key.id,
-          ts: ((msg.messageTimestamp || 0) * 1000) || Date.now(),
-          time: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }),
-          name: pushName,
-          phone,
-          group: groupName,
-          groupId: jid,
-          que: 'Ronda',
-          text: String(text || '').slice(0, 140),
-          cuenta: true,
-          motivo: rondaRes?.action || rondaRes?.skip || 'ronda',
-        });
-        console.log(`  [ronda] ${groupName} | ${pushName}: "${text.slice(0, 60)}" → ${rondaRes?.action || rondaRes?.skip || 'sin_respuesta'}`);
+        const motivoFinal = rondaRes?.action || rondaRes?.skip || (rondaRes ? 'ronda' : 'sin_respuesta');
+        const prev = bitacora.find((m) => m.id === msg.key.id);
+        if (prev) prev.motivo = motivoFinal;
+        console.log(`  [ronda] ${groupName} | ${pushName}: "${text.slice(0, 60)}" → ${motivoFinal}`);
         continue;
       }
 
@@ -931,6 +1015,9 @@ async function startWA() {
       }
     }
   });
+  } finally {
+    startingWA = false;
+  }
 }
 
 // ── Iniciar ──────────────────────────────────────────────
@@ -940,4 +1027,7 @@ app.listen(PORT, () => {
 });
 
 console.log('Iniciando WhatsApp…');
+console.log(
+  `Ronda: ${RONDA_ON ? 'ON' : 'OFF'} | empresa=${EMPRESA_ID || '-'} | url=${RONDA_URL || '-'} | responder=${RESPONDER ? '1' : '0'}`,
+);
 startWA().catch(console.error);
