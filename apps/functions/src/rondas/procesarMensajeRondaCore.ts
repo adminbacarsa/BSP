@@ -56,6 +56,26 @@ export type ProcesarMensajeRondaResult = {
   meta?: Record<string, unknown>;
 };
 
+/** Igual que Ops/Modo Rápido: el teléfono vive en empleados, no en turnos. */
+async function employeeIdsPorPhone(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  phone: string,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const snap = await db
+    .collection('empleados')
+    .where('empresaId', '==', empresaId)
+    .limit(800)
+    .get();
+  for (const d of snap.docs) {
+    const data = d.data() || {};
+    const p = normPhoneWa(data.telefono || data.phone || data.celular);
+    if (p && p === phone) ids.add(d.id);
+  }
+  return ids;
+}
+
 async function buscarTurnoPorPhone(
   db: FirebaseFirestore.Firestore,
   empresaId: string,
@@ -75,6 +95,8 @@ async function buscarTurnoPorPhone(
   const now = Date.now();
   const windowStart = admin.firestore.Timestamp.fromMillis(now - 16 * 60 * 60 * 1000);
   const windowEnd = admin.firestore.Timestamp.fromMillis(now + 8 * 60 * 60 * 1000);
+
+  const empIds = await employeeIdsPorPhone(db, empresaId, phone);
 
   const snap = await db
     .collection('turnos')
@@ -113,19 +135,23 @@ async function buscarTurnoPorPhone(
   let best: Cand | null = null;
   for (const d of snap.docs) {
     const data = d.data();
-    const p = normPhoneWa(data.phone || data.telefono);
-    if (!p || p !== phone) continue;
+    const employeeId = String(data.employeeId || data.empleadoId || '').trim();
+    const pTurno = normPhoneWa(data.phone || data.telefono);
+    const matchPhone = !!pTurno && pTurno === phone;
+    const matchEmp = !!employeeId && empIds.has(employeeId);
+    if (!matchPhone && !matchEmp) continue;
     const status = String(data.status || '').toUpperCase();
     if (status === 'CANCELLED' || status === 'INACTIVE') continue;
     const start = toMs(data.startTime);
     const end = toMs(data.endTime ?? data.startTime);
+    // Grace 3 h post-fin: Ops sigue mostrando presente un rato después del fin teórico.
     const enCurso =
       Number.isFinite(start)
       && Number.isFinite(end)
       && start <= now
-      && now <= end + 60 * 60 * 1000;
+      && now <= end + 3 * 60 * 60 * 1000;
     const row = {
-      employeeId: String(data.employeeId || data.empleadoId || '').trim(),
+      employeeId,
       empleadoNombre:
         String(data.employeeName || data.empleadoNombre || data.nombre || '').trim() || 'Guardia',
       objectiveId: String(data.objectiveId || '').trim(),
@@ -133,7 +159,7 @@ async function buscarTurnoPorPhone(
       clientId: String(data.clientId || '').trim(),
       clientName: String(data.clientName || '').trim(),
       shiftId: d.id,
-      phone: p,
+      phone,
     };
     if (!row.employeeId || !row.objectiveId) continue;
     const score = enCurso ? 2 : 1;
