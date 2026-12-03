@@ -474,6 +474,49 @@ export function inicioPrimeraVueltaMs(
   return utcMs;
 }
 
+/** Cuántas vueltas debieron iniciarse/cerrarse desde horaInicio (cada frecuenciaMinutos). */
+export function contarVueltasEsperadas(
+  ronda: Pick<ObjetivoRonda, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined,
+  nowMs: number,
+): number {
+  const inicio = inicioPrimeraVueltaMs(ronda, nowMs);
+  const freq = Number(ronda?.frecuenciaMinutos);
+  if (inicio == null || !(freq > 0) || nowMs <= inicio) return 0;
+  return Math.floor((nowMs - inicio) / (freq * 60_000));
+}
+
+/**
+ * Vueltas completas del día: mínimo de marcas por punto activo desde horaInicio.
+ * (3 marcas en cada punto ⇒ 3 vueltas hechas.)
+ */
+export function contarVueltasCompletas(
+  ronda: ObjetivoRonda | null | undefined,
+  marcas: readonly MarcaRondaLite[],
+  nowMs: number,
+): number {
+  if (!ronda) return 0;
+  const inicio = inicioPrimeraVueltaMs(ronda, nowMs);
+  const activos = puntosActivos(ronda);
+  if (!activos.length) return 0;
+  const desde = inicio != null ? inicio : nowMs - 24 * 60 * 60_000;
+  const counts = new Map<string, number>();
+  for (const p of activos) counts.set(p.id, 0);
+  for (const m of marcas) {
+    if (m.objectiveId !== ronda.objectiveId) continue;
+    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
+    if (m.createdAtMs < desde || m.createdAtMs > nowMs) continue;
+    const pid = String(m.puntoRondaId || '').trim();
+    if (!pid || !counts.has(pid)) continue;
+    counts.set(pid, (counts.get(pid) || 0) + 1);
+  }
+  let min = Infinity;
+  for (const p of activos) {
+    const n = counts.get(p.id) || 0;
+    if (n < min) min = n;
+  }
+  return Number.isFinite(min) ? min : 0;
+}
+
 export function normalizarDiasSemana(raw: unknown): DiaSemanaRonda[] {
   if (!Array.isArray(raw)) return [];
   const out: DiaSemanaRonda[] = [];
@@ -729,23 +772,26 @@ export function evaluarDemoraRonda(input: {
   const hechos = new Set(ultimaPorPunto.keys());
   if (hechos.size >= activos.length) return null;
 
-  // Nunca marcada: atrasada si pasó la frecuencia desde horaInicio / 00:00.
+  // Sin marcas / sin vuelta completa: contar vueltas esperadas vs hechas (cada N min).
   if (hechos.size === 0) {
-    const inicioMs = inicioPrimeraVueltaMs(ronda, input.nowMs);
     const umbral =
       freqMin != null && Number(freqMin) > 0
         ? Number(freqMin)
         : tiempos.umbralAlertaVueltaMinutos;
-    if (inicioMs != null && umbral > 0) {
-      const demoraMin = Math.floor((input.nowMs - inicioMs) / 60_000);
-      if (demoraMin > umbral) {
-        return {
-          tipo: 'VUELTA',
-          mensaje: `Ronda sin marcas hace ${demoraMin} min (debía iniciar ${ronda.horaInicio || '00:00'}; umbral ${umbral})`,
-          umbralMin: umbral,
-          demoraMin,
-        };
-      }
+    const esperadas = contarVueltasEsperadas(ronda, input.nowMs);
+    const hechas = contarVueltasCompletas(ronda, input.marcas, input.nowMs);
+    const faltan = Math.max(0, esperadas - hechas);
+    if (umbral > 0 && faltan > 0) {
+      const hora = ronda.horaInicio || '00:00';
+      return {
+        tipo: 'VUELTA',
+        mensaje:
+          hechas === 0
+            ? `0/${esperadas} vueltas hechas (cada ${umbral} min desde ${hora})`
+            : `${hechas}/${esperadas} vueltas · faltan ${faltan} (cada ${umbral} min desde ${hora})`,
+        umbralMin: umbral,
+        demoraMin: faltan * umbral,
+      };
     }
     return null;
   }

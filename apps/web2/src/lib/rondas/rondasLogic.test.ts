@@ -17,6 +17,7 @@ import {
   RONDA_QR_MARCA_BASE_URL,
   puntoEnRadio,
   puntosActivos,
+  contarVueltasEsperadas,
   evaluarDemoraRonda,
   resumenCumplimientoRonda,
   resumenTiemposRonda,
@@ -263,6 +264,23 @@ test('resumenTiemposRonda suma permanencias y tramos manuales', () => {
   assert.equal(t.umbralAlertaVueltaMinutos, 26);
   assert.equal(t.tramos.length, 2);
   assert.equal(umbralAlertaTramoMin(ronda, 'p1'), 15);
+});
+
+test('demora sin marcas cuenta vueltas esperadas, no minutos desde 00:00', () => {
+  const ronda = {
+    ...rondaBase(),
+    frecuenciaMinutos: 60,
+    horaInicio: '00:00',
+  };
+  // 12:00 AR = 15:00 UTC → 12 vueltas esperadas desde 00:00
+  const now = Date.UTC(2026, 11, 1, 15, 0, 0);
+  assert.equal(contarVueltasEsperadas(ronda, now), 12);
+  const demora = evaluarDemoraRonda({ ronda, marcas: [], nowMs: now });
+  assert.ok(demora);
+  assert.equal(demora?.tipo, 'VUELTA');
+  assert.match(String(demora?.mensaje), /0\/12 vueltas/);
+  assert.doesNotMatch(String(demora?.mensaje), /hace \d+ min/);
+  assert.equal(demora?.demoraMin, 12 * 60);
 });
 
 test('evaluarDemoraRonda alerta tramo fuera de umbral', () => {
