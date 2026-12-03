@@ -30,6 +30,8 @@ import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
 import { setRondaScanListener } from '../src/lib/rondaScanBridge';
+import { escanearQrRondaNativo } from '../src/lib/escanearQrRonda';
+import { marcarQrRondaSesion } from '../src/lib/marcarQrRondaSesion';
 
 const TICK_MIN_MS = 12_000;
 
@@ -345,10 +347,39 @@ function RondasScreenContent() {
       appAlert('Ronda', 'Primero iniciá la ronda.');
       return;
     }
-    router.push({
-      pathname: '/rondas-escanear',
-      params: { sesionId },
-    });
+    // Preferir escáner nativo acá (sin navegar a CameraView: queda negro en OTA).
+    void (async () => {
+      setBusy(true);
+      try {
+        const scan = await escanearQrRondaNativo();
+        if (!scan.ok) {
+          if (!scan.cancelled) {
+            appAlert(
+              'Escanear QR',
+              `${scan.mensaje}\n\nAlternativa: abrí la cámara del teléfono, apuntá al sticker y se marca solo.`,
+            );
+          }
+          return;
+        }
+        const result = await marcarQrRondaSesion({ sesionId, rawQr: scan.payload });
+        setPuntosHechos(result.puntosHechos || []);
+        if (result.estado) setSesionEstado(result.estado);
+        setMsg(result.mensaje);
+        if (result.estado === 'COMPLETA') {
+          detenerWatch();
+          setMsg(result.mensaje || 'Circuito completo');
+        }
+        if (!result.ok) {
+          appAlert('QR', result.mensaje);
+        }
+      } catch (e) {
+        const text = e instanceof Error ? e.message : 'Error al escanear';
+        setMsg(text);
+        appAlert('QR', text);
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   const scrollBottomPad = Math.max(insets.bottom, 12) + 24;
@@ -555,7 +586,8 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Abrí el escáner, apuntá al sticker y se marca solo (sin sacar foto).
+                    Tocá Escanear: abre el lector del sistema (sin foto). Si falla, usá la cámara del
+                    teléfono sobre el sticker: se marca solo.
                   </Text>
                   <CommandButton
                     label="Escanear QR"

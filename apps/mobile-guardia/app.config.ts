@@ -122,6 +122,7 @@ const config: ExpoConfig = {
         cameraPermission:
           'COSP Guardia usa la cámara para escanear el QR de los puntos de ronda.',
         recordAudioAndroid: false,
+        barcodeScannerEnabled: true,
       },
     ],
     [
