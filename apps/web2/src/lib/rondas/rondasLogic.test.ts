@@ -18,8 +18,11 @@ import {
   puntoEnRadio,
   puntosActivos,
   contarVueltasEsperadas,
+  contarVueltasNoRealizadas,
   evaluarDemoraRonda,
+  proximaVueltaMs,
   resumenCumplimientoRonda,
+  resumenRepeticionesRonda,
   resumenTiemposRonda,
   sugerirTiemposDesdeGps,
   umbralAlertaTramoMin,
@@ -272,21 +275,54 @@ test('demora sin marcas cuenta vueltas esperadas, no minutos desde 00:00', () =>
     frecuenciaMinutos: 60,
     horaInicio: '00:00',
   };
-  // 12:00 AR = 15:00 UTC → 12 vueltas esperadas desde 00:00
+  // 12:00 AR = 15:00 UTC → 12 slots cerrados desde 00:00
   const now = Date.UTC(2026, 11, 1, 15, 0, 0);
   assert.equal(contarVueltasEsperadas(ronda, now), 12);
+  assert.equal(contarVueltasNoRealizadas(ronda, [], now), 12);
   const demora = evaluarDemoraRonda({ ronda, marcas: [], nowMs: now });
   assert.ok(demora);
   assert.equal(demora?.tipo, 'VUELTA');
-  assert.match(String(demora?.mensaje), /0\/12 vueltas/);
+  assert.match(String(demora?.mensaje), /12 rondas no realizadas/);
   assert.doesNotMatch(String(demora?.mensaje), /hace \d+ min/);
   assert.equal(demora?.demoraMin, 12 * 60);
+});
+
+test('repeticiones desde horaInicio 08:00 cada 60 min', () => {
+  const ronda = {
+    ...rondaBase(),
+    frecuenciaMinutos: 60,
+    horaInicio: '08:00',
+  };
+  // 10:30 AR = 13:30 UTC → slots cerrados 08–09 y 09–10 (2); próxima 11:00
+  const now = Date.UTC(2026, 11, 1, 13, 30, 0);
+  assert.equal(contarVueltasEsperadas(ronda, now), 2);
+  const reps = resumenRepeticionesRonda({ ronda, marcas: [], nowMs: now });
+  assert.equal(reps.esperadas, 2);
+  assert.equal(reps.hechas, 0);
+  assert.equal(reps.noRealizadas, 2);
+  assert.ok(reps.slotActual);
+  assert.equal(reps.slotActual?.index, 2); // 10:00–11:00 en curso
+  const prox = proximaVueltaMs(ronda, now);
+  assert.ok(prox);
+  // 11:00 AR = 14:00 UTC
+  assert.equal(prox, Date.UTC(2026, 11, 1, 14, 0, 0));
+
+  // Una vuelta completa en 08:00–09:00 → 1 hecha, 1 no realizada
+  const marcasOk = [
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p1', createdAtMs: Date.UTC(2026, 11, 1, 11, 10, 0) },
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p2', createdAtMs: Date.UTC(2026, 11, 1, 11, 20, 0) },
+  ];
+  const reps2 = resumenRepeticionesRonda({ ronda, marcas: marcasOk, nowMs: now });
+  assert.equal(reps2.hechas, 1);
+  assert.equal(reps2.noRealizadas, 1);
 });
 
 test('evaluarDemoraRonda alerta tramo fuera de umbral', () => {
   const now = Date.UTC(2026, 11, 1, 15, 0, 0);
   const ronda: ObjetivoRonda = {
     ...rondaBase(),
+    frecuenciaMinutos: null,
+    horaInicio: null,
     margenAlertaMinutos: 2,
     puntos: [
       {

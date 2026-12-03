@@ -25,7 +25,6 @@ import { radius, spacing } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
-import { escanearQrRonda } from '../src/lib/escanearQrRonda';
 import { extraerPayloadQrRonda, RONDA_QR_MARCA_URL } from '../src/lib/rondaQrPayload';
 
 const TICK_MIN_MS = 12_000;
@@ -357,7 +356,9 @@ function RondasScreenContent() {
     setBusy(true);
     setMsg('');
     try {
-      const cap = await escanearQrRonda();
+      // Cámara del sistema (ImagePicker). No importar expo-camera al montar /rondas.
+      const { escanearOCapturarQrRonda } = await import('../src/lib/capturarQrRonda');
+      const cap = await escanearOCapturarQrRonda();
       if (!cap.ok) {
         if (!cap.cancelled) {
           setMsg(cap.error);
@@ -573,10 +574,10 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Abrí el escáner, apuntá al sticker del punto y se marca solo.
+                    Abrí la cámara, enfocá el sticker del punto y confirmá. La app lee el QR sola.
                   </Text>
                   <CommandButton
-                    label="Escanear QR"
+                    label="Abrir cámara QR"
                     variant="primary"
                     loading={busy}
                     disabled={busy}

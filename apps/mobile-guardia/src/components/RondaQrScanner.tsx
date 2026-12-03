@@ -1,5 +1,5 @@
 /**
- * El escáner de ronda usa CameraView.launchScanner (sistema), no preview embebido.
- * Ver `escanearQrRonda.ts`. Este archivo queda como reexport por compatibilidad.
+ * El flujo de QR vive en `escanearQrRonda.ts` (import dinámico desde /rondas).
+ * No montar CameraView acá: en OTA deja la pantalla negra.
  */
-export { escanearQrRonda as abrirEscannerQrRonda } from '../lib/escanearQrRonda';
+export {};

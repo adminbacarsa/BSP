@@ -274,6 +274,15 @@ export default function RondasTablero({
                               ? ` · cada ${ronda.frecuenciaMinutos} min`
                               : ' · 1 vuelta / turno'}
                             {ronda.horaInicio ? ` · inicia ${ronda.horaInicio}` : ''}
+                            {ronda.frecuenciaMinutos && (res.vueltasEsperadas ?? 0) >= 0
+                              ? ` · ${res.vueltasHechas ?? 0}/${res.vueltasEsperadas ?? 0} vueltas`
+                              : ''}
+                            {(res.vueltasNoRealizadas ?? 0) > 0
+                              ? ` · ${res.vueltasNoRealizadas} no hecha${(res.vueltasNoRealizadas ?? 0) === 1 ? '' : 's'}`
+                              : ''}
+                            {res.proximaVueltaMs
+                              ? ` · próxima ${fmtHora(res.proximaVueltaMs)}`
+                              : ''}
                             {` · ~${tiempos.duracionEstimadaMinutos} min/vuelta`}
                             {' · '}última {fmtHora(res.ultimaMarcaMs)}
                           </p>

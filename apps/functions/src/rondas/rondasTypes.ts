@@ -98,6 +98,7 @@ export interface MarcaRondaLite {
   objectiveId: string;
   createdAtMs: number;
   validacion?: ValidacionMarcaRonda | string;
+  empleadoNombre?: string;
 }
 
 export interface ResumenCumplimientoRonda {
@@ -107,6 +108,39 @@ export interface ResumenCumplimientoRonda {
   faltan: string[];
   ultimaMarcaMs: number | null;
   ventanaMs: number | null;
+  /** Vueltas de frecuencia (horaInicio + cada N min) que ya debieron cerrarse. */
+  vueltasEsperadas?: number;
+  /** Vueltas cerradas completas hoy. */
+  vueltasHechas?: number;
+  /** Esperadas − hechas (rondas no realizadas). */
+  vueltasNoRealizadas?: number;
+  /** Inicio de la próxima repetición (ms). */
+  proximaVueltaMs?: number | null;
+}
+
+/** Un slot de repetición: [start, end) según horaInicio + frecuencia. */
+export interface SlotVueltaRonda {
+  index: number;
+  startMs: number;
+  endMs: number;
+  /** true si endMs <= now (ya debió completarse). */
+  cerrado: boolean;
+  completa: boolean;
+}
+
+export interface ResumenRepeticionesRonda {
+  frecuenciaMinutos: number | null;
+  horaInicio: string | null;
+  inicioMs: number | null;
+  proximaMs: number | null;
+  /** Slots cerrados que debieron hacerse. */
+  esperadas: number;
+  /** Slots cerrados con todos los puntos marcados. */
+  hechas: number;
+  /** Rondas no realizadas (esperadas − hechas). */
+  noRealizadas: number;
+  slots: SlotVueltaRonda[];
+  slotActual: SlotVueltaRonda | null;
 }
 
 export interface TramoRonda {
@@ -126,6 +160,17 @@ export interface ResumenTiemposRonda {
   duracionEstimadaMinutos: number;
   /** Ventana sugerida para alerta de vuelta (duración + margen). */
   umbralAlertaVueltaMinutos: number;
+}
+
+/** Lite para el tablero: quién está haciendo la ronda ahora. */
+export interface SesionActivaTablero {
+  id: string;
+  rondaId: string;
+  objectiveId: string;
+  empleadoNombre: string;
+  canalInicio?: string;
+  startedAtMs: number;
+  expiresAtMs: number;
 }
 
 /** Sesión de track GPS/QR en vivo (App o WhatsApp). */

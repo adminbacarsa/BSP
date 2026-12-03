@@ -8,7 +8,9 @@ import type {
   ObjetivoRonda,
   PuntoRonda,
   ResumenCumplimientoRonda,
+  ResumenRepeticionesRonda,
   ResumenTiemposRonda,
+  SlotVueltaRonda,
   TramoRonda,
   ValidacionMarcaRonda,
 } from './rondasTypes';
@@ -300,13 +302,29 @@ export function resumenCumplimientoRonda(input: {
   const freqMin = ronda.frecuenciaMinutos;
   const ventanaMs =
     freqMin != null && Number(freqMin) > 0 ? Number(freqMin) * 60_000 : null;
-  const desdeMs = ventanaMs != null ? input.nowMs - ventanaMs : 0;
+  const reps =
+    ventanaMs != null
+      ? resumenRepeticionesRonda({ ronda, marcas: input.marcas, nowMs: input.nowMs })
+      : null;
+
+  // Ventana de marcas: slot actual (horaInicio + N*freq); si aún no empezó, vacío.
+  let desdeMs = 0;
+  let hastaMs = input.nowMs + 1;
+  if (reps?.slotActual) {
+    desdeMs = reps.slotActual.startMs;
+    hastaMs = reps.slotActual.endMs;
+  } else if (reps?.inicioMs != null && input.nowMs < reps.inicioMs) {
+    desdeMs = input.nowMs + 1;
+    hastaMs = input.nowMs;
+  } else if (ventanaMs != null) {
+    desdeMs = input.nowMs - ventanaMs;
+  }
 
   const marcasRonda = input.marcas.filter((m) => {
     if (m.objectiveId !== ronda.objectiveId) return false;
     if (m.rondaId && ronda.id && m.rondaId !== ronda.id) return false;
     if (!m.puntoRondaId) return false;
-    if (m.createdAtMs < desdeMs) return false;
+    if (m.createdAtMs < desdeMs || m.createdAtMs >= hastaMs) return false;
     return true;
   });
 
@@ -320,37 +338,32 @@ export function resumenCumplimientoRonda(input: {
     if (ultimaMarcaMs == null || m.createdAtMs > ultimaMarcaMs) ultimaMarcaMs = m.createdAtMs;
   }
 
+  // Última marca del día (cualquier slot) para el tablero.
+  if (reps?.inicioMs != null) {
+    for (const m of input.marcas) {
+      if (m.objectiveId !== ronda.objectiveId) continue;
+      if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
+      if (!m.puntoRondaId || m.createdAtMs < reps.inicioMs) continue;
+      if (ultimaMarcaMs == null || m.createdAtMs > ultimaMarcaMs) ultimaMarcaMs = m.createdAtMs;
+    }
+  }
+
   const faltan = activos.filter((p) => !hechos.has(p.id)).map((p) => p.nombre);
   const puntosHechos = hechos.size;
   const puntosActivosN = activos.length;
+  const noRealizadas = reps?.noRealizadas ?? 0;
 
   let estado: EstadoCumplimientoRonda;
-  if (puntosHechos === 0) {
-    // Con frecuencia: si ya pasó una ventana desde horaInicio (o 00:00) → atrasada (rojo).
-    const inicioMs = inicioPrimeraVueltaMs(ronda, input.nowMs);
-    if (ventanaMs != null && inicioMs != null && input.nowMs - inicioMs > ventanaMs) {
-      estado = 'ATRASADA';
-    } else {
-      estado = 'PENDIENTE';
-    }
+  if (noRealizadas > 0) {
+    estado = 'ATRASADA';
+  } else if (puntosHechos === 0) {
+    estado = 'PENDIENTE';
   } else if (puntosHechos >= puntosActivosN) {
     estado = 'AL_DIA';
-  } else if (ventanaMs != null && ultimaMarcaMs != null && input.nowMs - ultimaMarcaMs > ventanaMs) {
-    estado = 'ATRASADA';
   } else if (puntosHechos > 0 && faltan.length > 0) {
     estado = 'EN_CURSO';
   } else {
     estado = 'INCOMPLETA';
-  }
-
-  if (
-    ventanaMs != null &&
-    puntosHechos > 0 &&
-    puntosHechos < puntosActivosN &&
-    ultimaMarcaMs != null &&
-    input.nowMs - ultimaMarcaMs > ventanaMs
-  ) {
-    estado = 'ATRASADA';
   }
 
   return {
@@ -360,6 +373,10 @@ export function resumenCumplimientoRonda(input: {
     faltan,
     ultimaMarcaMs,
     ventanaMs,
+    vueltasEsperadas: reps?.esperadas ?? 0,
+    vueltasHechas: reps?.hechas ?? 0,
+    vueltasNoRealizadas: noRealizadas,
+    proximaVueltaMs: reps?.proximaMs ?? null,
   };
 }
 
@@ -459,6 +476,7 @@ export function partesFechaHoraAr(nowMs: number): {
 
 /**
  * Inicio de la primera vuelta del día operativo (horaInicio HH:mm AR, o 00:00 si hay frecuencia).
+ * Ej.: horaInicio 08:00 → primera a las 08:00; con cada 60 min la siguiente es 09:00.
  * null si la ronda no usa reloj de frecuencia.
  */
 export function inicioPrimeraVueltaMs(
@@ -474,47 +492,164 @@ export function inicioPrimeraVueltaMs(
   return utcMs;
 }
 
-/** Cuántas vueltas debieron iniciarse/cerrarse desde horaInicio (cada frecuenciaMinutos). */
+export function frecuenciaRondaMs(
+  ronda: Pick<ObjetivoRonda, 'frecuenciaMinutos'> | null | undefined,
+): number | null {
+  const freq = Number(ronda?.frecuenciaMinutos);
+  if (!(freq > 0)) return null;
+  return freq * 60_000;
+}
+
+/** Próxima repetición: si aún no llegó horaInicio → esa; si no → inicio + (n+1)*freq. */
+export function proximaVueltaMs(
+  ronda: Pick<ObjetivoRonda, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined,
+  nowMs: number,
+): number | null {
+  const inicio = inicioPrimeraVueltaMs(ronda, nowMs);
+  const freqMs = frecuenciaRondaMs(ronda);
+  if (inicio == null || freqMs == null) return null;
+  if (nowMs < inicio) return inicio;
+  const n = Math.floor((nowMs - inicio) / freqMs);
+  return inicio + (n + 1) * freqMs;
+}
+
+function marcasEnVentanaSlot(
+  ronda: ObjetivoRonda,
+  marcas: readonly MarcaRondaLite[],
+  startMs: number,
+  endMs: number,
+): MarcaRondaLite[] {
+  return marcas.filter((m) => {
+    if (m.objectiveId !== ronda.objectiveId) return false;
+    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) return false;
+    if (!m.puntoRondaId) return false;
+    if (m.createdAtMs < startMs || m.createdAtMs >= endMs) return false;
+    return true;
+  });
+}
+
+function slotCompletoConMarcas(
+  ronda: ObjetivoRonda,
+  marcasSlot: readonly MarcaRondaLite[],
+): boolean {
+  const activos = puntosActivos(ronda);
+  if (!activos.length) return false;
+  const hechos = new Set<string>();
+  for (const m of marcasSlot) {
+    const id = String(m.puntoRondaId || '').trim();
+    if (activos.some((p) => p.id === id)) hechos.add(id);
+  }
+  return hechos.size >= activos.length;
+}
+
+/**
+ * Grilla de repeticiones del día: 08:00, 09:00, … hasta now.
+ * Un slot cerrado incompleto = ronda no realizada.
+ */
+export function resumenRepeticionesRonda(input: {
+  ronda: ObjetivoRonda | null | undefined;
+  marcas: readonly MarcaRondaLite[];
+  nowMs: number;
+}): ResumenRepeticionesRonda {
+  const ronda = input.ronda;
+  const freqMin =
+    ronda?.frecuenciaMinutos != null && Number(ronda.frecuenciaMinutos) > 0
+      ? Number(ronda.frecuenciaMinutos)
+      : null;
+  const horaInicio = ronda?.horaInicio ? String(ronda.horaInicio) : freqMin != null ? '00:00' : null;
+  const vacio: ResumenRepeticionesRonda = {
+    frecuenciaMinutos: freqMin,
+    horaInicio,
+    inicioMs: null,
+    proximaMs: null,
+    esperadas: 0,
+    hechas: 0,
+    noRealizadas: 0,
+    slots: [],
+    slotActual: null,
+  };
+  if (!ronda || freqMin == null) return vacio;
+
+  const inicio = inicioPrimeraVueltaMs(ronda, input.nowMs);
+  const freqMs = frecuenciaRondaMs(ronda);
+  if (inicio == null || freqMs == null) return vacio;
+
+  const proximaMs = proximaVueltaMs(ronda, input.nowMs);
+  const slots: SlotVueltaRonda[] = [];
+  if (input.nowMs < inicio) {
+    return {
+      ...vacio,
+      frecuenciaMinutos: freqMin,
+      horaInicio,
+      inicioMs: inicio,
+      proximaMs,
+    };
+  }
+
+  // Incluye el slot actual (aún abierto) y todos los cerrados previos.
+  const maxSlots = Math.min(48, Math.floor((input.nowMs - inicio) / freqMs) + 1);
+  for (let i = 0; i < maxSlots; i++) {
+    const startMs = inicio + i * freqMs;
+    const endMs = startMs + freqMs;
+    const cerrado = endMs <= input.nowMs;
+    const marcasSlot = marcasEnVentanaSlot(ronda, input.marcas, startMs, endMs);
+    slots.push({
+      index: i,
+      startMs,
+      endMs,
+      cerrado,
+      completa: slotCompletoConMarcas(ronda, marcasSlot),
+    });
+  }
+
+  const cerrados = slots.filter((s) => s.cerrado);
+  const esperadas = cerrados.length;
+  const hechas = cerrados.filter((s) => s.completa).length;
+  const noRealizadas = Math.max(0, esperadas - hechas);
+  const slotActual = slots.find((s) => !s.cerrado) || null;
+
+  return {
+    frecuenciaMinutos: freqMin,
+    horaInicio,
+    inicioMs: inicio,
+    proximaMs,
+    esperadas,
+    hechas,
+    noRealizadas,
+    slots,
+    slotActual,
+  };
+}
+
+/** Cuántas vueltas ya debieron cerrarse (slots terminados desde horaInicio). */
 export function contarVueltasEsperadas(
   ronda: Pick<ObjetivoRonda, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined,
   nowMs: number,
 ): number {
   const inicio = inicioPrimeraVueltaMs(ronda, nowMs);
-  const freq = Number(ronda?.frecuenciaMinutos);
-  if (inicio == null || !(freq > 0) || nowMs <= inicio) return 0;
-  return Math.floor((nowMs - inicio) / (freq * 60_000));
+  const freqMs = frecuenciaRondaMs(ronda);
+  if (inicio == null || freqMs == null || nowMs <= inicio) return 0;
+  return Math.floor((nowMs - inicio) / freqMs);
 }
 
-/**
- * Vueltas completas del día: mínimo de marcas por punto activo desde horaInicio.
- * (3 marcas en cada punto ⇒ 3 vueltas hechas.)
- */
+/** Vueltas cerradas completas hoy (por slot horaInicio + frecuencia). */
 export function contarVueltasCompletas(
   ronda: ObjetivoRonda | null | undefined,
   marcas: readonly MarcaRondaLite[],
   nowMs: number,
 ): number {
   if (!ronda) return 0;
-  const inicio = inicioPrimeraVueltaMs(ronda, nowMs);
-  const activos = puntosActivos(ronda);
-  if (!activos.length) return 0;
-  const desde = inicio != null ? inicio : nowMs - 24 * 60 * 60_000;
-  const counts = new Map<string, number>();
-  for (const p of activos) counts.set(p.id, 0);
-  for (const m of marcas) {
-    if (m.objectiveId !== ronda.objectiveId) continue;
-    if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
-    if (m.createdAtMs < desde || m.createdAtMs > nowMs) continue;
-    const pid = String(m.puntoRondaId || '').trim();
-    if (!pid || !counts.has(pid)) continue;
-    counts.set(pid, (counts.get(pid) || 0) + 1);
-  }
-  let min = Infinity;
-  for (const p of activos) {
-    const n = counts.get(p.id) || 0;
-    if (n < min) min = n;
-  }
-  return Number.isFinite(min) ? min : 0;
+  return resumenRepeticionesRonda({ ronda, marcas, nowMs }).hechas;
+}
+
+/** Rondas no realizadas = slots cerrados sin circuito completo. */
+export function contarVueltasNoRealizadas(
+  ronda: ObjetivoRonda | null | undefined,
+  marcas: readonly MarcaRondaLite[],
+  nowMs: number,
+): number {
+  if (!ronda) return 0;
+  return resumenRepeticionesRonda({ ronda, marcas, nowMs }).noRealizadas;
 }
 
 export function normalizarDiasSemana(raw: unknown): DiaSemanaRonda[] {
@@ -754,7 +889,41 @@ export function evaluarDemoraRonda(input: {
     freqMin != null && Number(freqMin) > 0
       ? Number(freqMin) * 60_000
       : tiempos.umbralAlertaVueltaMinutos * 60_000;
-  const desdeMs = input.nowMs - Math.max(ventanaMs, 60_000);
+  const reps =
+    freqMin != null && Number(freqMin) > 0
+      ? resumenRepeticionesRonda({ ronda, marcas: input.marcas, nowMs: input.nowMs })
+      : null;
+
+  const fmtProx = (ms: number | null | undefined) =>
+    ms
+      ? new Date(ms).toLocaleTimeString('es-AR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+          timeZone: 'America/Argentina/Buenos_Aires',
+        })
+      : null;
+
+  // Rondas no realizadas (slots cerrados incompletos desde horaInicio).
+  if (reps && reps.noRealizadas > 0) {
+    const umbral = Number(freqMin);
+    const hora = reps.horaInicio || '00:00';
+    const prox = fmtProx(reps.proximaMs);
+    return {
+      tipo: 'VUELTA',
+      mensaje:
+        reps.hechas === 0
+          ? `${reps.noRealizadas} ronda${reps.noRealizadas === 1 ? '' : 's'} no realizada${reps.noRealizadas === 1 ? '' : 's'} (cada ${umbral} min desde ${hora}${prox ? ` · próxima ${prox}` : ''})`
+          : `${reps.hechas}/${reps.esperadas} vueltas · ${reps.noRealizadas} no realizada${reps.noRealizadas === 1 ? '' : 's'} (cada ${umbral} min desde ${hora}${prox ? ` · próxima ${prox}` : ''})`,
+      umbralMin: umbral,
+      demoraMin: reps.noRealizadas * umbral,
+    };
+  }
+
+  // Con frecuencia: solo el slot actual. Sin frecuencia: ventana amplia para tramos.
+  const desdeMs = reps?.slotActual?.startMs
+    ?? (input.nowMs - Math.max(ventanaMs, 2 * 60 * 60_000));
+  const hastaMs = reps?.slotActual?.endMs ?? (input.nowMs + 1);
 
   const ultimaPorPunto = new Map<string, number>();
   let ultimaMarcaMs: number | null = null;
@@ -762,7 +931,7 @@ export function evaluarDemoraRonda(input: {
     if (m.objectiveId !== ronda.objectiveId) continue;
     if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
     const pid = String(m.puntoRondaId || '').trim();
-    if (!pid || m.createdAtMs < desdeMs) continue;
+    if (!pid || m.createdAtMs < desdeMs || m.createdAtMs >= hastaMs) continue;
     if (!activos.some((p) => p.id === pid)) continue;
     const prev = ultimaPorPunto.get(pid) || 0;
     if (m.createdAtMs > prev) ultimaPorPunto.set(pid, m.createdAtMs);
@@ -771,30 +940,7 @@ export function evaluarDemoraRonda(input: {
 
   const hechos = new Set(ultimaPorPunto.keys());
   if (hechos.size >= activos.length) return null;
-
-  // Sin marcas / sin vuelta completa: contar vueltas esperadas vs hechas (cada N min).
-  if (hechos.size === 0) {
-    const umbral =
-      freqMin != null && Number(freqMin) > 0
-        ? Number(freqMin)
-        : tiempos.umbralAlertaVueltaMinutos;
-    const esperadas = contarVueltasEsperadas(ronda, input.nowMs);
-    const hechas = contarVueltasCompletas(ronda, input.marcas, input.nowMs);
-    const faltan = Math.max(0, esperadas - hechas);
-    if (umbral > 0 && faltan > 0) {
-      const hora = ronda.horaInicio || '00:00';
-      return {
-        tipo: 'VUELTA',
-        mensaje:
-          hechas === 0
-            ? `0/${esperadas} vueltas hechas (cada ${umbral} min desde ${hora})`
-            : `${hechas}/${esperadas} vueltas · faltan ${faltan} (cada ${umbral} min desde ${hora})`,
-        umbralMin: umbral,
-        demoraMin: faltan * umbral,
-      };
-    }
-    return null;
-  }
+  if (hechos.size === 0) return null;
 
   // Demora de tramo: último punto hecho → siguiente pendiente
   let ultimoHechoIdx = -1;
