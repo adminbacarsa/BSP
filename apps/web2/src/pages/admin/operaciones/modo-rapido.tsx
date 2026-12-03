@@ -96,7 +96,7 @@ import { readPreferOpsModoRapido, writePreferOpsModoRapido, syncOpsPreferModoRap
 import { isRevertAbsenceExpired } from '@/lib/operaciones/revertAbsenceWindow';
 import { arHmOnYmdMs, arYmd } from '@/lib/arClock';
 import { isRestFrancoShift } from '@/hooks/useOperacionesMonitor';
-import { computeShiftCloseTimes, seriesHandoffKind } from '@cosp/ops-core';
+import { computeShiftCloseTimes, relieverFor, seriesHandoffKind } from '@cosp/ops-core';
 import {
   ingresoDemasiadoAnticipado,
   textoConfirmacionIngresoWa,
@@ -985,6 +985,7 @@ type GuardRowModel = {
 
 const CODIGOS_SIN_RELEVO = new Set(["RET", "ESC", "REF", "F", "FF", "FP", "V", "L", "E", "A", "PG", "ART", "AA"]);
 
+/** Candidato de serie en el mismo objetivo/puesto (ventana amplia para “¿hay relevo programado?”). */
 const esRelevoDe = (row: GuardRowModel, o: GuardRowModel, incluirAusentes = false): boolean => {
   if (o.turno.rowId === row.turno.rowId) return false;
   if (!row.turno.objectiveId || o.turno.objectiveId !== row.turno.objectiveId) return false;
@@ -1004,20 +1005,49 @@ const esRelevoDe = (row: GuardRowModel, o: GuardRowModel, incluirAusentes = fals
 
 const estaPresente = (r: GuardRowModel): boolean => r.estado === "PRESENTE_PLAT" || r.estado === "PRESENTE_WA";
 
-/** Relevo del guardia en el puesto: prefiere al que ya está presente y, entre iguales, al que entra más cerca de su salida. */
+/** Forma mínima SeriesShift para `relieverFor` (FIFO por puesto). */
+function rowAsSeries(row: GuardRowModel) {
+  const startMs = toStartMs(row.turno.startTimeRaw);
+  const endMs = toStartMs(row.turno.endTimeRaw);
+  const ausente = row.estado === "AUSENTE" || row.estado === "NO_LLEGO";
+  return {
+    id: row.turno.rowId,
+    employeeId: row.turno.employeeId,
+    employeeName: row.employeeName,
+    positionName: row.turno.positionName,
+    code: row.turno.code,
+    startMs: Number.isFinite(startMs) ? startMs : 0,
+    endMs: Number.isFinite(endMs) ? endMs : 0,
+    isAbsent: ausente,
+    status: ausente ? "ABSENT" : undefined,
+  };
+}
+
+/**
+ * Relevo del saliente en el puesto: emparejamiento exclusivo FIFO (`relieverFor`),
+ * mismo criterio que móvil/ops-core. En multi-pax cada saliente recibe un entrante distinto
+ * del mismo puesto; otro puesto (ej. Aballay Puesto 2 vs T en Puesto 1) no cuenta.
+ */
 function buscarRelevo(row: GuardRowModel, rows: GuardRowModel[]): GuardRowModel | undefined {
-  const finMs = toStartMs(row.turno.endTimeRaw);
-  let mejor: GuardRowModel | undefined;
-  let mejorPuntaje = Number.POSITIVE_INFINITY;
-  for (const o of rows) {
-    if (!esRelevoDe(row, o)) continue;
-    const puntaje = Math.abs(toStartMs(o.turno.startTimeRaw) - finMs) + (estaPresente(o) ? 0 : 1e12);
-    if (puntaje < mejorPuntaje) {
-      mejor = o;
-      mejorPuntaje = puntaje;
-    }
-  }
-  return mejor;
+  if (!row.turno.objectiveId) return undefined;
+  const sameObj = rows.filter(
+    (o) => o.turno.objectiveId === row.turno.objectiveId && o.turno.rowId !== row.turno.rowId,
+  );
+  const candidates = sameObj.filter((o) => {
+    if (o.estado === "CERRADO" || o.estado === "AUSENTE" || o.estado === "NO_LLEGO") return false;
+    if (o.turno.employeeId && o.turno.employeeId === row.turno.employeeId) return false;
+    if (CODIGOS_SIN_RELEVO.has(String(o.turno.code || "").toUpperCase())) return false;
+    return true;
+  });
+  if (!candidates.length) return undefined;
+
+  const peers = sameObj.filter((o) => estaPresente(o));
+  const picked = relieverFor(rowAsSeries(row), candidates.map(rowAsSeries), {
+    peers: peers.map(rowAsSeries),
+    roster: sameObj.map(rowAsSeries),
+  });
+  if (!picked?.id) return undefined;
+  return candidates.find((o) => o.turno.rowId === picked.id);
 }
 
 /**
@@ -1028,19 +1058,10 @@ function hayRelevoProgramado(row: GuardRowModel, rows: GuardRowModel[]): boolean
   return rows.some((o) => esRelevoDe(row, o, true));
 }
 
-/** Hay un relevo presente que todavía no tomó otro saliente del mismo puesto (cerrados con salida cercana). */
+/** El entrante FIFO de este saliente ya está presente (puede tomar el puesto). */
 function hayRelevoLibre(row: GuardRowModel, rows: GuardRowModel[]): boolean {
-  const finMs = toStartMs(row.turno.endTimeRaw);
-  const presentes = rows.filter((o) => esRelevoDe(row, o) && estaPresente(o)).length;
-  const yaRelevados = rows.filter((o) => {
-    if (o.estado !== "CERRADO" || o.turno.rowId === row.turno.rowId) return false;
-    if (!row.turno.objectiveId || o.turno.objectiveId !== row.turno.objectiveId) return false;
-    if (row.turno.positionName && o.turno.positionName && row.turno.positionName !== o.turno.positionName) return false;
-    if (o.turno.employeeId && o.turno.employeeId === row.turno.employeeId) return false;
-    const fin = toStartMs(o.turno.endTimeRaw);
-    return !Number.isNaN(fin) && Math.abs(fin - finMs) <= 30 * 60000;
-  }).length;
-  return presentes > yaRelevados;
+  const relevo = buscarRelevo(row, rows);
+  return !!relevo && estaPresente(relevo);
 }
 
 const COLS_DEFAULT =
