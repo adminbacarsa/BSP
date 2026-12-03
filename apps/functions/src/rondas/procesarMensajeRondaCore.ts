@@ -13,12 +13,14 @@ import {
   textoIntencionIniciarRonda,
 } from './rondaSesionMotor';
 import {
+  buscarSesionActivaPorEmpleado,
   buscarSesionActivaPorPhone,
   cargarRonda,
   crearSesionDoc,
   listarRondasActivasObjetivo,
   persistirSesionYMarcas,
 } from './rondaSesionPersist';
+import type { RondaSesion } from './rondasTypes';
 import { descargarMediaWaCloud } from './waCloudMedia';
 import { extraerPayloadQrRonda, parsePayloadQrPunto, puntosActivos } from './rondasLogic';
 import {
@@ -26,14 +28,31 @@ import {
   msgPuntoMarcadoGps,
   msgPuntoMarcadoQr,
   msgQrIllegibleFoto,
+  msgRondaCancelada,
   msgRondaIniciada,
   msgSesionVencida,
   msgSinCircuito,
   msgSinSesion,
   msgSinTurno,
   msgYaActiva,
+  textoCancelaRonda,
   textoPideAyudaRonda,
 } from './waRondaMensajes';
+
+const FieldValue = admin.firestore.FieldValue;
+
+/** Phone o legajo del turno (sesión App sin phoneNorm). */
+async function resolverSesionActivaWa(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  phone: string,
+): Promise<(RondaSesion & { id: string }) | null> {
+  const porPhone = await buscarSesionActivaPorPhone(db, empresaId, phone);
+  if (porPhone) return porPhone;
+  const turno = await buscarTurnoPorPhone(db, empresaId, phone);
+  if (!turno?.employeeId) return null;
+  return buscarSesionActivaPorEmpleado(db, empresaId, turno.employeeId, turno.objectiveId);
+}
 
 export type ProcesarMensajeRondaInput = {
   empresaId: string;
@@ -178,6 +197,7 @@ export function esCandidatoRondaWa(input: {
   const text = String(input.text || '').trim();
   if (textoPideAyudaRonda(text) || textoIntencionIniciarRonda(text)) return true;
   if (text && (parsePayloadQrPunto(text) || extraerPayloadQrRonda(text))) return true;
+  if (text && textoCancelaRonda(text)) return true;
   if (type === 'location' || input.hasLocation) return true;
   if (type === 'image') return true;
   return false;
@@ -203,10 +223,43 @@ export async function procesarMensajeRondaCore(
     return { handled: true, reply: msgAyudaRonda(), action: 'ayuda' };
   }
 
+  if (type === 'text' && textoCancelaRonda(text)) {
+    const activa = await resolverSesionActivaWa(db, empresaId, phone);
+    if (!activa?.id) {
+      return {
+        handled: true,
+        reply: msgSinSesion(),
+        skip: 'cancel_sin_sesion',
+      };
+    }
+    await db.collection('ronda_sesiones').doc(activa.id).update({
+      estado: 'CANCELADA',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return {
+      handled: true,
+      reply: msgRondaCancelada(activa.rondaNombre),
+      action: 'cancel',
+      sesionId: activa.id,
+    };
+  }
+
   if (type === 'text' && textoIntencionIniciarRonda(text)) {
-    const activa = await buscarSesionActivaPorPhone(db, empresaId, phone);
+    const activa = await resolverSesionActivaWa(db, empresaId, phone);
     if (activa) {
-      const faltanMin = Math.max(0, Number(activa.expiresAtMs) - Date.now()) / 60_000;
+      // Asegura phoneNorm (sesión iniciada en App) y alarga si queda poco tiempo.
+      const patch: Record<string, unknown> = { updatedAt: FieldValue.serverTimestamp() };
+      if (!activa.phoneNorm) patch.phoneNorm = phone;
+      const restante = Number(activa.expiresAtMs) - Date.now();
+      let expiresAtMs = Number(activa.expiresAtMs) || 0;
+      if (restante < 10 * 60_000) {
+        expiresAtMs = Date.now() + DURACION_SESION_MS;
+        patch.expiresAtMs = expiresAtMs;
+      }
+      if (Object.keys(patch).length > 1) {
+        await db.collection('ronda_sesiones').doc(activa.id!).update(patch);
+      }
+      const faltanMin = Math.max(0, expiresAtMs - Date.now()) / 60_000;
       return {
         handled: true,
         reply: msgYaActiva(activa.rondaNombre, faltanMin),
@@ -260,7 +313,7 @@ export async function procesarMensajeRondaCore(
     };
   }
 
-  const sesion = await buscarSesionActivaPorPhone(db, empresaId, phone);
+  const sesion = await resolverSesionActivaWa(db, empresaId, phone);
   if (!sesion) {
     const pideRonda =
       type === 'image'
@@ -274,6 +327,14 @@ export async function procesarMensajeRondaCore(
       return { handled: true, reply: msgSinSesion(), skip: 'sin_sesion' };
     }
     return { handled: false, reply: null, skip: 'no_aplica' };
+  }
+
+  if (sesion.id && !sesion.phoneNorm) {
+    sesion.phoneNorm = phone;
+    await db.collection('ronda_sesiones').doc(sesion.id).update({
+      phoneNorm: phone,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
   }
 
   const ronda = await cargarRonda(db, sesion.rondaId);

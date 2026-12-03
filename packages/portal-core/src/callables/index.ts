@@ -123,17 +123,19 @@ export function createPortalCallables(functions: Functions) {
         phone?: string;
         canal?: 'APP' | 'WA' | 'LIBRO';
         duracionMs?: number;
+        /** Solo retoma si hay ACTIVA; no crea una nueva. */
+        resumeOnly?: boolean;
       },
       {
         ok: boolean;
         reused?: boolean;
-        sesionId: string;
-        expiresAtMs: number;
+        sesionId: string | null;
+        expiresAtMs: number | null;
         puntosHechos: string[];
-        estado: string;
+        estado: string | null;
         phoneNorm?: string | null;
-        rondaId?: string;
-        rondaNombre?: string;
+        rondaId?: string | null;
+        rondaNombre?: string | null;
       }
     >(functions, PORTAL_CALLABLES.rondaSesionStart),
     rondaSesionGpsTick: httpsCallable<

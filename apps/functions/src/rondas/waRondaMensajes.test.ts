@@ -7,7 +7,9 @@ import {
   msgSinCircuito,
   msgSinSesion,
   msgSinTurno,
+  msgRondaCancelada,
   msgYaActiva,
+  textoCancelaRonda,
   textoPideAyudaRonda,
   WA_RONDA_QR_HINT,
 } from './waRondaMensajes';
@@ -22,6 +24,15 @@ describe('textoPideAyudaRonda', () => {
   });
 });
 
+describe('textoCancelaRonda', () => {
+  it('detecta cancelar / cerrar / detener', () => {
+    assert.equal(textoCancelaRonda('cancelar ronda'), true);
+    assert.equal(textoCancelaRonda('Cerrar ronda'), true);
+    assert.equal(textoCancelaRonda('detener ronda'), true);
+    assert.equal(textoCancelaRonda('ronda'), false);
+  });
+});
+
 describe('mensajes WA ronda', () => {
   it('apuntan a sticker cámara / App, no a pegar texto en WA', () => {
     assert.match(msgAyudaRonda(), /cámara|App COSP/i);
@@ -30,7 +41,9 @@ describe('mensajes WA ronda', () => {
     assert.match(WA_RONDA_QR_HINT, /sin cargar celular|App COSP/i);
     assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /cámara|App COSP/i);
     assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA\|/);
-    assert.match(msgYaActiva('Perímetro', 12), /cámara|App COSP/i);
+    assert.match(msgYaActiva('Perímetro', 12), /cancelar ronda|ubicaci/i);
+    assert.match(msgRondaCancelada('Perímetro'), /cerrar|inici/i);
+    assert.match(msgAyudaRonda(), /cancelar ronda/i);
     assert.match(msgQrIllegibleFoto(), /cámara|App COSP/i);
     assert.doesNotMatch(msgSinTurno(), /Libro/i);
     assert.doesNotMatch(msgSinSesion(), /Libro/i);

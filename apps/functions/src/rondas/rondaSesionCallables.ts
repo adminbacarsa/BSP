@@ -64,15 +64,42 @@ export const rondaSesionStart = functions
       throw new functions.https.HttpsError('permission-denied', 'Empresa no autorizada');
     }
 
+    const resumeOnly = data?.resumeOnly === true;
     const prev = await buscarSesionActivaPorEmpleado(db, empresaId, employeeId, objectiveId);
     if (prev) {
+      const phoneNorm = phoneOverride || (await resolverPhoneEmpleado(db, employeeId));
+      const patch: Record<string, unknown> = {
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (phoneNorm && !prev.phoneNorm) patch.phoneNorm = phoneNorm;
+      let expiresAtMs = Number(prev.expiresAtMs) || 0;
+      const restante = expiresAtMs - Date.now();
+      if (restante < 10 * 60_000) {
+        expiresAtMs = Date.now() + DURACION_SESION_MS;
+        patch.expiresAtMs = expiresAtMs;
+      }
+      if (Object.keys(patch).length > 1) {
+        await db.collection('ronda_sesiones').doc(prev.id!).update(patch);
+      }
       return {
         ok: true,
         reused: true,
         sesionId: prev.id,
-        expiresAtMs: prev.expiresAtMs,
+        expiresAtMs,
         puntosHechos: prev.puntosHechos || [],
         estado: prev.estado,
+        rondaId: prev.rondaId || null,
+        rondaNombre: prev.rondaNombre || null,
+      };
+    }
+    if (resumeOnly) {
+      return {
+        ok: true,
+        reused: false,
+        sesionId: null,
+        expiresAtMs: null,
+        puntosHechos: [],
+        estado: null,
       };
     }
 

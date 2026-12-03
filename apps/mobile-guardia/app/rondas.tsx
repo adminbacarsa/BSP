@@ -198,13 +198,58 @@ function RondasScreenContent() {
       } catch (e) {
         setMsg(
           e instanceof Error
-            ? `${e.message} Podés marcar con el texto del QR.`
-            : 'Sin GPS. Usá el código QR.',
+            ? `${e.message} Podés marcar con QR.`
+            : 'Sin GPS. Usá el QR del sticker.',
         );
       }
     },
     [detenerWatch, enviarTick],
   );
+
+  // Sesión ACTIVA previa (App/WA): retomar al abrir sin crear otra.
+  useEffect(() => {
+    if (!empresaId || !objectiveId || !empDocId || sesionId || isPreviewMode) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await getPortalCallables().rondaSesionStart({
+          empresaId,
+          objectiveId,
+          employeeId: empDocId,
+          empleadoNombre: nombreEmpleado(employee),
+          ...(rondaId ? { rondaId } : {}),
+          ...(shiftId ? { shiftId } : {}),
+          canal: 'APP',
+          resumeOnly: true,
+        });
+        const data = res.data;
+        if (cancelled || !data.reused || !data.sesionId) return;
+        setSesionId(data.sesionId);
+        setExpiresAtMs(data.expiresAtMs);
+        setPuntosHechos(data.puntosHechos || []);
+        setSesionEstado(data.estado || 'ACTIVA');
+        if (data.rondaNombre) setRondaNombreSesion(data.rondaNombre);
+        if (data.rondaId) setRondaId(data.rondaId);
+        setMsg('Retomaste la ronda activa. Podés marcar con QR o Detener.');
+        await iniciarWatch(data.sesionId);
+      } catch {
+        /* sin sesión previa */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    empresaId,
+    objectiveId,
+    empDocId,
+    sesionId,
+    isPreviewMode,
+    employee,
+    rondaId,
+    shiftId,
+    iniciarWatch,
+  ]);
 
   const onIniciar = async () => {
     if (!empDocId) {
@@ -228,6 +273,9 @@ function RondasScreenContent() {
         canal: 'APP',
       });
       const data = res.data;
+      if (!data.sesionId) {
+        throw new Error('No se pudo crear la sesión de ronda.');
+      }
       setSesionId(data.sesionId);
       setExpiresAtMs(data.expiresAtMs);
       setPuntosHechos(data.puntosHechos || []);

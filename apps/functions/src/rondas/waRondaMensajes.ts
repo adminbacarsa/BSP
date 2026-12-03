@@ -25,12 +25,32 @@ export function textoPideAyudaRonda(raw: string): boolean {
   );
 }
 
+export function textoCancelaRonda(raw: string): boolean {
+  const t = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!t) return false;
+  return (
+    t === 'cancelar ronda'
+    || t === 'cerrar ronda'
+    || t === 'detener ronda'
+    || t === 'cancelar la ronda'
+    || t === 'fin ronda'
+    || t === 'ronda cancelar'
+    || t === 'ronda detener'
+    || t === 'ronda cerrar'
+  );
+}
+
 export function msgAyudaRonda(): string {
   return [
     'Ronda por WhatsApp (grupo SP):',
     '1) Escribí «ronda» para iniciar (turno con este teléfono + circuito en el objetivo).',
     '2) Compartí ubicación en vivo mientras recorrés.',
     `3) ${WA_RONDA_QR_HINT}`,
+    '4) Si quedó trabada (p. ej. la iniciaste en la App): «cancelar ronda» y después «ronda» de nuevo.',
   ].join('\n');
 }
 
@@ -51,10 +71,17 @@ export function msgYaActiva(rondaNombre: string, minutosRestantes: number): stri
   const min = Math.max(0, Math.round(minutosRestantes));
   const nombre = String(rondaNombre || 'Ronda').trim() || 'Ronda';
   return [
-    `Ya tenés una ronda activa («${nombre}»). Quedan ~${min} min.`,
-    'Seguí compartiendo ubicación en vivo.',
-    WA_RONDA_QR_HINT,
+    `Ya tenés una ronda activa («${nombre}»). Quedan ~${min} min — podés seguir por acá sin reiniciar.`,
+    'Compartí ubicación en vivo o escaneá el sticker QR con la cámara del celular.',
+    'Si no podés continuar (App trabada): escribí «cancelar ronda» y después «ronda».',
   ].join(' ');
+}
+
+export function msgRondaCancelada(rondaNombre?: string): string {
+  const nombre = String(rondaNombre || '').trim();
+  return nombre
+    ? `Listo: cerré la ronda «${nombre}». Escribí «ronda» para iniciar otra.`
+    : 'Listo: cerré la ronda activa. Escribí «ronda» para iniciar otra.';
 }
 
 export function msgRondaIniciada(input: {
