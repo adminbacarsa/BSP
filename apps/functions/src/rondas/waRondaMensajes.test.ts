@@ -27,6 +27,7 @@ describe('mensajes WA ronda', () => {
     assert.match(msgAyudaRonda(), /cámara|App COSP/i);
     assert.match(msgAyudaRonda(), /grupo SP|ubicación en vivo/i);
     assert.doesNotMatch(msgAyudaRonda(), /pegá el texto/i);
+    assert.match(WA_RONDA_QR_HINT, /sin cargar celular|App COSP/i);
     assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /cámara|App COSP/i);
     assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA\|/);
     assert.match(msgYaActiva('Perímetro', 12), /cámara|App COSP/i);

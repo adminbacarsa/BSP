@@ -5,7 +5,7 @@
  */
 
 export const WA_RONDA_QR_HINT =
-  'Para un punto con QR: escaneá el sticker con la cámara del celular (se abre el link) o usá la App COSP Guardia → Rondas.';
+  'Para un punto con QR: escaneá el sticker con la cámara del celular (marca solo, sin cargar celular) o usá la App COSP Guardia → Rondas.';
 
 export function textoPideAyudaRonda(raw: string): boolean {
   const t = String(raw || '')

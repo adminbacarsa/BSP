@@ -6,6 +6,7 @@ import * as admin from 'firebase-admin';
 import { aplicarQrSesion, normPhoneRonda } from './rondaSesionMotor';
 import {
   buscarSesionActivaPorPhone,
+  buscarSesionesActivasPorObjetivo,
   cargarRonda,
   persistirSesionYMarcas,
 } from './rondaSesionPersist';
@@ -22,9 +23,19 @@ export type MarcaQrPublicInput = {
   nowMs?: number;
 };
 
+export type SesionActivaLite = {
+  id: string;
+  empleadoNombre: string;
+  rondaNombre: string;
+  phoneNorm?: string;
+};
+
 export type MarcaQrPublicResult = {
   ok: boolean;
   needPhone?: boolean;
+  /** Hay varias sesiones en el objetivo: elegir por nombre (no pedir celular). */
+  needSesionPick?: boolean;
+  sesiones?: SesionActivaLite[];
   error?: string;
   mensaje?: string | null;
   validacion?: string;
@@ -72,19 +83,36 @@ export async function marcarPuntoQrPublico(
     sesion = await buscarSesionActivaPorPhone(db, parsed.empresaId, phone);
   }
 
+  // Sin celular: usar la sesión activa del objetivo (quien inició «ronda»).
   if (!sesion) {
-    if (!phone && !sesionIdIn) {
+    const activas = await buscarSesionesActivasPorObjetivo(
+      db,
+      parsed.empresaId,
+      parsed.objectiveId,
+    );
+    if (activas.length === 1) {
+      sesion = activas[0];
+    } else if (activas.length > 1) {
       return {
         ok: false,
-        needPhone: true,
-        error: 'Ingresá el celular del turno para marcar el punto.',
-        objectiveName: null,
+        needSesionPick: true,
+        sesiones: activas.map((s) => ({
+          id: s.id,
+          empleadoNombre: String(s.empleadoNombre || 'Guardia').trim() || 'Guardia',
+          rondaNombre: String(s.rondaNombre || 'Ronda').trim() || 'Ronda',
+          ...(s.phoneNorm ? { phoneNorm: s.phoneNorm } : {}),
+        })),
+        error: 'Hay más de una ronda activa en este objetivo. Elegí quién marca.',
+        objectiveName: activas[0]?.objectiveName || null,
       };
     }
+  }
+
+  if (!sesion) {
     return {
       ok: false,
       error:
-        'No hay ronda activa para este teléfono. Escribí «ronda» en el grupo SP o iniciá desde la App COSP Guardia.',
+        'No hay ronda activa en este objetivo. Escribí «ronda» en el grupo SP o iniciá desde la App COSP Guardia.',
     };
   }
 

@@ -145,43 +145,37 @@ export const rondaQrMarca = functions
       return;
     }
 
-    // GET sin teléfono: formulario (la cámara del celu cae acá).
-    if (req.method === 'GET' && !phone && !sesionId && !wantsJson) {
-      const payloadSafe = esc(extraerPayloadQrRonda(qrRaw) || qrRaw);
-      res.status(200).send(
-        htmlPage({
-          title: 'Marcar punto · COSP',
-          body: `
-            <h1>Marcar punto</h1>
-            <p>Iniciá la ronda con «ronda» en el grupo SP o desde la App. Después escaneá el sticker.</p>
-            <form method="GET" action="">
-              <input type="hidden" name="p" value="${payloadSafe}" />
-              <label for="phone">Celular del turno</label>
-              <input id="phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="351…" required />
-              <button type="submit">Marcar punto</button>
-            </form>
-            <p class="hint">El celular se recuerda en este navegador para los próximos puntos.</p>
-            <script>
-              (function(){
-                try {
-                  var k='cosp_ronda_phone';
-                  var el=document.getElementById('phone');
-                  var f=document.querySelector('form');
-                  var saved=localStorage.getItem(k);
-                  if(saved && el && !el.value) el.value=saved;
-                  if(f) f.addEventListener('submit', function(){
-                    if(el && el.value) localStorage.setItem(k, el.value);
-                  });
-                  if(saved && el && el.value) setTimeout(function(){ f && f.submit(); }, 40);
-                } catch(e) {}
-              })();
-            </script>`,
-        }),
-      );
+    // GET sin sesionId: si el browser guardó la sesión al marcar antes, reinyectarla.
+    // (El HTML de éxito escribe cosp_ronda_sesionId.)
+    // GET: reusar sesionId guardada en el browser (tras un marcado previo).
+    if (
+      req.method === 'GET'
+      && !sesionId
+      && !phone
+      && !wantsJson
+      && String(q._go || '') !== '1'
+    ) {
+      const pVal = encodeURIComponent(extraerPayloadQrRonda(qrRaw) || qrRaw);
+      res.status(200).send(`<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>COSP</title></head><body>
+<script>
+(function(){
+  try {
+    var u = new URL(location.href);
+    var sid = localStorage.getItem('cosp_ronda_sesionId');
+    if (sid) u.searchParams.set('sesionId', sid);
+    u.searchParams.set('_go', '1');
+    if (!u.searchParams.get('p')) u.searchParams.set('p', decodeURIComponent('${pVal}'));
+    location.replace(u.toString());
+  } catch (e) {
+    location.replace('?p=${pVal}&_go=1');
+  }
+})();
+</script><p style="font-family:system-ui;padding:24px;color:#64748b">Marcando punto…</p></body></html>`);
       return;
     }
 
     try {
+      // Auto: si no hay sesion/phone, marcarPuntoQrPublico toma la única sesión activa del objetivo.
       const result = await marcarPuntoQrPublico(db, {
         qrRaw,
         phone: phone || null,
@@ -192,24 +186,33 @@ export const rondaQrMarca = functions
       });
 
       if (wantsJson || req.method === 'POST') {
-        res.status(result.ok ? 200 : result.needPhone ? 200 : 400).json(result);
+        res.status(
+          result.ok ? 200 : (result.needSesionPick || result.needPhone) ? 200 : 400,
+        ).json(result);
         return;
       }
 
-      if (result.needPhone) {
-        const payload = extraerPayloadQrRonda(qrRaw) || qrRaw;
+      // Varias rondas activas: elegir por nombre (nunca pedir celular a mano).
+      if (result.needSesionPick && result.sesiones?.length) {
+        const pEnc = encodeURIComponent(extraerPayloadQrRonda(qrRaw) || qrRaw);
+        const botones = result.sesiones
+          .map((s) => {
+            const label = esc(`${s.empleadoNombre} · ${s.rondaNombre}`);
+            return `<a class="pick" href="?p=${pEnc}&sesionId=${encodeURIComponent(s.id)}&_go=1">${label}</a>`;
+          })
+          .join('');
         res.status(200).send(
           htmlPage({
-            title: 'Celular · COSP',
+            title: '¿Quién marca? · COSP',
             body: `
-              <h1>Celular del turno</h1>
-              <p>${esc(result.error || '')}</p>
-              <form method="GET" action="">
-                <input type="hidden" name="p" value="${esc(payload)}" />
-                <label for="phone">Celular</label>
-                <input id="phone" name="phone" type="tel" required placeholder="351…" />
-                <button type="submit">Marcar</button>
-              </form>`,
+              <h1>¿Quién marca?</h1>
+              <p>Hay más de una ronda activa. Tocá tu nombre:</p>
+              <div class="picks">${botones}</div>
+              <p class="hint">Si no estás en la lista, escribí «ronda» en el grupo SP.</p>
+              <style>
+                .picks{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+                a.pick{display:block;text-align:center;text-decoration:none;background:#4f46e5;color:#fff;font-weight:800;padding:14px;border-radius:14px}
+              </style>`,
           }),
         );
         return;
@@ -219,7 +222,7 @@ export const rondaQrMarca = functions
         res.status(200).send(
           htmlPage({
             title: 'No marcado',
-            body: `<h1>No se pudo marcar</h1><p class="err">${esc(result.error || result.mensaje || 'Error')}</p><p class="hint">Si no iniciaste la ronda, escribí «ronda» en el grupo o usá la App.</p>`,
+            body: `<h1>No se pudo marcar</h1><p class="err">${esc(result.error || result.mensaje || 'Error')}</p><p class="hint">Si no iniciaste la ronda, escribí «ronda» en el grupo SP o usá la App COSP Guardia. Después volvé a escanear el sticker.</p>`,
           }),
         );
         return;
@@ -235,7 +238,14 @@ export const rondaQrMarca = functions
             <p><strong>${esc(result.puntoNombre || 'Punto')}</strong></p>
             <p>${esc(result.mensaje || '')}</p>
             <p class="hint">${esc(result.objectiveName || '')} · ${hechos} punto(s) · ${esc(result.estado || '')}</p>
-            <p class="hint">Podés cerrar esta pestaña y seguir al próximo sticker.</p>`,
+            <p class="hint">Podés cerrar esta pestaña y seguir al próximo sticker.</p>
+            <script>
+              try {
+                if (${JSON.stringify(result.sesionId || '')}) {
+                  localStorage.setItem('cosp_ronda_sesionId', ${JSON.stringify(result.sesionId || '')});
+                }
+              } catch (e) {}
+            </script>`,
         }),
       );
     } catch (e) {

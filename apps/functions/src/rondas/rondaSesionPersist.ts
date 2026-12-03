@@ -78,6 +78,34 @@ export async function buscarSesionActivaPorPhone(
   return best;
 }
 
+/** Sesiones ACTIVA no vencidas del objetivo (para auto-marcar QR sin pedir celular). */
+export async function buscarSesionesActivasPorObjetivo(
+  db: FirebaseFirestore.Firestore,
+  empresaId: string,
+  objectiveId: string,
+): Promise<Array<RondaSesion & { id: string }>> {
+  const emp = String(empresaId || '').trim();
+  const obj = String(objectiveId || '').trim();
+  if (!emp || !obj) return [];
+  const snap = await db
+    .collection(RONDA_SESIONES)
+    .where('empresaId', '==', emp)
+    .where('objectiveId', '==', obj)
+    .where('estado', '==', 'ACTIVA')
+    .limit(20)
+    .get();
+  if (snap.empty) return [];
+  const now = Date.now();
+  const out: Array<RondaSesion & { id: string }> = [];
+  for (const d of snap.docs) {
+    const data = d.data() as RondaSesion;
+    if (Number(data.expiresAtMs || 0) < now) continue;
+    out.push({ ...data, id: d.id });
+  }
+  out.sort((a, b) => Number(b.startedAtMs || 0) - Number(a.startedAtMs || 0));
+  return out;
+}
+
 export async function buscarSesionActivaPorEmpleado(
   db: FirebaseFirestore.Firestore,
   empresaId: string,
