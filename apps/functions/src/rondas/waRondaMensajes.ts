@@ -47,7 +47,7 @@ export function textoCancelaRonda(raw: string): boolean {
 export function msgAyudaRonda(): string {
   return [
     'Ronda por WhatsApp (grupo SP):',
-    '1) Escribí «ronda» para iniciar (turno con este teléfono + circuito en el objetivo).',
+    '1) Marcá Presente en el objetivo (App) y escribí «ronda» (turno con este teléfono + circuito).',
     '2) Compartí ubicación en vivo mientras recorrés.',
     `3) ${WA_RONDA_QR_HINT}`,
     '4) Si quedó trabada (p. ej. la iniciaste en la App): «cancelar ronda» y después «ronda» de nuevo.',
@@ -56,8 +56,8 @@ export function msgAyudaRonda(): string {
 
 export function msgSinTurno(): string {
   return [
-    'No encontré un turno asociado a este teléfono.',
-    'Pedí a operaciones que el celular del turno esté bien cargado, o iniciá la ronda desde la App COSP Guardia.',
+    'No encontré un turno asociado a este teléfono, o todavía no marcaste Presente en el objetivo.',
+    'Fichá Presente en la App COSP Guardia y después escribí «ronda».',
   ].join(' ');
 }
 

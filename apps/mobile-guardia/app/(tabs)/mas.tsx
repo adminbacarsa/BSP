@@ -13,7 +13,7 @@ import { useConvocatoriasPendientes } from '../../src/hooks/useConvocatoriasPend
 import { useEmployeeShifts } from '../../src/hooks/useEmployeeShifts';
 import { useRondasObjetivo } from '../../src/hooks/useRondasObjetivo';
 import { heroShift } from '../../src/lib/shifts';
-import { etiquetaBotonRondasHoy } from '../../src/lib/rondaTipos';
+import { etiquetaBotonRondasHoy, turnoPresenteParaRonda } from '../../src/lib/rondaTipos';
 import { checkAndApplyAppUpdate, getAppVersionLabel } from '../../src/lib/appUpdate';
 import { appAlert } from '@/lib/appAlert';
 
@@ -48,7 +48,10 @@ function MasScreenContent() {
     rondaObjectiveId || null,
   );
   const mostrarRondasMas =
-    !!rondaObjectiveId && !rondasLoading && rondasObjetivo.length > 0;
+    !!rondaObjectiveId &&
+    turnoPresenteParaRonda(mainShift) &&
+    !rondasLoading &&
+    rondasObjetivo.length > 0;
   const labelRondasMas = etiquetaBotonRondasHoy(rondasObjetivo);
   const canNovedad = portalFeatures.reportAbsence || portalFeatures.requestLicense;
   const scrollBottomPad = Math.max(insets.bottom, 12) + 16;

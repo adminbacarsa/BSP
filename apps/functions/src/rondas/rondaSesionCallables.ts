@@ -36,6 +36,61 @@ function canalDe(raw: unknown): CanalMarcaRonda {
   return 'APP';
 }
 
+function turnoEstaPresente(data: FirebaseFirestore.DocumentData | undefined): boolean {
+  if (!data) return false;
+  if (data.isPresent === true) return true;
+  return String(data.status || '').toUpperCase() === 'PRESENT';
+}
+
+/** Exige turno fichado presente en el objetivo (salvo retomar sesión ya activa). */
+async function assertEmpleadoPresenteEnObjetivo(
+  db: FirebaseFirestore.Firestore,
+  input: { empresaId: string; employeeId: string; objectiveId: string; shiftId?: string },
+): Promise<void> {
+  const shiftId = String(input.shiftId || '').trim();
+  if (shiftId) {
+    const snap = await db.collection('turnos').doc(shiftId).get();
+    const data = snap.data();
+    if (
+      snap.exists
+      && String(data?.employeeId || data?.empleadoId || '').trim() === input.employeeId
+      && String(data?.objectiveId || '').trim() === input.objectiveId
+      && turnoEstaPresente(data)
+    ) {
+      return;
+    }
+  }
+
+  const now = Date.now();
+  const windowStart = admin.firestore.Timestamp.fromMillis(now - 16 * 60 * 60 * 1000);
+  const windowEnd = admin.firestore.Timestamp.fromMillis(now + 8 * 60 * 60 * 1000);
+  const snap = await db
+    .collection('turnos')
+    .where('employeeId', '==', input.employeeId)
+    .where('startTime', '>=', windowStart)
+    .where('startTime', '<=', windowEnd)
+    .limit(40)
+    .get();
+
+  const ok = snap.docs.some((d) => {
+    const data = d.data();
+    if (String(data.empresaId || '').trim() && String(data.empresaId).trim() !== input.empresaId) {
+      return false;
+    }
+    if (String(data.objectiveId || '').trim() !== input.objectiveId) return false;
+    const status = String(data.status || '').toUpperCase();
+    if (status === 'CANCELLED' || status === 'INACTIVE') return false;
+    return turnoEstaPresente(data);
+  });
+
+  if (!ok) {
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'Marcá Presente en el objetivo antes de iniciar la ronda.',
+    );
+  }
+}
+
 /** Inicia track GPS/QR (~30 min). Cancela/expira no toca otras sesiones activas del mismo empleado+objetivo. */
 export const rondaSesionStart = functions
   .region('us-central1')
@@ -102,6 +157,13 @@ export const rondaSesionStart = functions
         estado: null,
       };
     }
+
+    await assertEmpleadoPresenteEnObjetivo(db, {
+      empresaId,
+      employeeId,
+      objectiveId,
+      shiftId: data?.shiftId ? String(data.shiftId) : undefined,
+    });
 
     let ronda = rondaIdIn ? await cargarRonda(db, rondaIdIn) : null;
     if (!ronda) ronda = await rondaDefaultDelObjetivo(db, empresaId, objectiveId);

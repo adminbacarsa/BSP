@@ -12,11 +12,15 @@ import type { LocationSubscription } from 'expo-location';
 import { usePortalAuth } from '../src/context/PortalAuthContext';
 import { useEmployeeShifts } from '../src/hooks/useEmployeeShifts';
 import { useRondasObjetivo } from '../src/hooks/useRondasObjetivo';
-import { heroShift, isShiftInProgress } from '../src/lib/shifts';
+import { heroShift } from '../src/lib/shifts';
 import { getPortalCallables } from '../src/lib/portal';
 import { mapPortalCallableError } from '../src/lib/mapPortalCallableError';
 import { watchCoordsRonda } from '../src/lib/rondaLocation';
-import { puntosActivosApp, type ObjetivoRondaApp } from '../src/lib/rondaTipos';
+import {
+  puntosActivosApp,
+  turnoPresenteParaRonda,
+  type ObjetivoRondaApp,
+} from '../src/lib/rondaTipos';
 import { CommandButton } from '../src/components/ui/CommandButton';
 import { CommandCard } from '../src/components/ui/CommandCard';
 import { RequireAuth } from '../src/hooks/useRequireAuth';
@@ -142,7 +146,7 @@ function RondasScreenContent() {
   const activos = useMemo(() => puntosActivosApp(ronda), [ronda]);
   const hechosSet = useMemo(() => new Set(puntosHechos), [puntosHechos]);
   const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
-  const enTurno = !!shift && !shift.isFranco && (isShiftInProgress(shift) || !!objectiveId);
+  const presenteEnObjetivo = isPreviewMode || turnoPresenteParaRonda(shift);
   const hayCircuitos = rondas.length > 0;
   const lugarLabel = [
     String(params.objectiveName || shift?.objectiveName || ronda?.objectiveName || '').trim(),
@@ -209,6 +213,7 @@ function RondasScreenContent() {
   // Sesión ACTIVA previa (App/WA): retomar al abrir sin crear otra.
   useEffect(() => {
     if (!empresaId || !objectiveId || !empDocId || sesionId || isPreviewMode) return;
+    if (!turnoPresenteParaRonda(shift) && !isPreviewMode) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -248,6 +253,7 @@ function RondasScreenContent() {
     employee,
     rondaId,
     shiftId,
+    shift,
     iniciarWatch,
   ]);
 
@@ -258,6 +264,10 @@ function RondasScreenContent() {
     }
     if (!empresaId || !objectiveId) {
       appAlert('Ronda', 'Necesitás un turno con objetivo para iniciar la ronda.');
+      return;
+    }
+    if (!presenteEnObjetivo) {
+      appAlert('Ronda', 'Primero marcá Presente en el objetivo. Sin fichada no podés iniciar la ronda.');
       return;
     }
     setBusy(true);
@@ -420,13 +430,14 @@ function RondasScreenContent() {
                     Frecuencia: 1 vuelta por turno (según config)
                   </Text>
                 )}
-                {!enTurno ? (
+                {!presenteEnObjetivo && !trackActivo ? (
                   <Text style={[styles.warn, { color: palette.warning || '#b45309' }]}>
-                    El turno no figura en curso; igual podés iniciar si el circuito está activo.
+                    Marcá Presente en el objetivo para poder iniciar la ronda. Sin fichada no
+                    aparece el inicio.
                   </Text>
                 ) : null}
 
-                {rondas.length > 1 ? (
+                {rondas.length > 1 && (presenteEnObjetivo || trackActivo) ? (
                   <View style={styles.rondaPick}>
                     {rondas.map((r) => (
                       <CommandButton
@@ -464,7 +475,7 @@ function RondasScreenContent() {
                   <Text style={[styles.msg, { color: palette.onSurface }]}>{msg}</Text>
                 ) : null}
 
-                {!trackActivo ? (
+                {!trackActivo && presenteEnObjetivo ? (
                   <CommandButton
                     label={
                       busy
@@ -478,7 +489,8 @@ function RondasScreenContent() {
                     disabled={busy || !ronda?.id}
                     onPress={() => void onIniciar()}
                   />
-                ) : (
+                ) : null}
+                {trackActivo ? (
                   <CommandButton
                     label="Detener ronda"
                     variant="danger"
@@ -486,7 +498,7 @@ function RondasScreenContent() {
                     disabled={busy}
                     onPress={() => void onDetener()}
                   />
-                )}
+                ) : null}
               </CommandCard>
 
               <CommandCard title={`Puntos · ${ronda?.nombre || 'circuito'}`}>

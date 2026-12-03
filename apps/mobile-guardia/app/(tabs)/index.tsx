@@ -339,7 +339,10 @@ function HoyScreenContent() {
     rondaObjectiveId || null,
   );
   const mostrarBotonRondas =
-    !!rondaObjectiveId && !rondasObjetivoLoading && rondasObjetivo.length > 0;
+    !!rondaObjectiveId &&
+    heroPresent &&
+    !rondasObjetivoLoading &&
+    rondasObjetivo.length > 0;
   const labelBotonRondas = etiquetaBotonRondasHoy(rondasObjetivo);
   const labRelaxedCheckIn = isEmulatorMode() && objective?.allowRemoteCheckIn === true;
   const etaOverride =

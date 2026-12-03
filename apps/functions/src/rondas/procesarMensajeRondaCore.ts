@@ -161,6 +161,9 @@ async function buscarTurnoPorPhone(
     if (!matchPhone && !matchEmp) continue;
     const status = String(data.status || '').toUpperCase();
     if (status === 'CANCELLED' || status === 'INACTIVE') continue;
+    // Solo turno fichado presente: sin presente no inicia ronda (igual que App).
+    const presente = data.isPresent === true || status === 'PRESENT';
+    if (!presente) continue;
     const start = toMs(data.startTime);
     const end = toMs(data.endTime ?? data.startTime);
     // Grace 3 h post-fin: Ops sigue mostrando presente un rato después del fin teórico.

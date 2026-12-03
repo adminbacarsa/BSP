@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { etiquetaBotonRondasHoy } from './rondaTipos.ts';
+import { etiquetaBotonRondasHoy, turnoPresenteParaRonda } from './rondaTipos.ts';
 
 describe('etiquetaBotonRondasHoy', () => {
   it('sin circuitos usa Rondas', () => {
@@ -16,5 +16,15 @@ describe('etiquetaBotonRondasHoy', () => {
       etiquetaBotonRondasHoy([{ nombre: 'Perímetro' }, { nombre: 'Interior' }]),
       'Rondas · 2',
     );
+  });
+});
+
+describe('turnoPresenteParaRonda', () => {
+  it('exige presente o status PRESENT', () => {
+    assert.equal(turnoPresenteParaRonda(null), false);
+    assert.equal(turnoPresenteParaRonda({ isPresent: false }), false);
+    assert.equal(turnoPresenteParaRonda({ isPresent: true }), true);
+    assert.equal(turnoPresenteParaRonda({ status: 'PRESENT' }), true);
+    assert.equal(turnoPresenteParaRonda({ isPresent: true, isFranco: true }), false);
   });
 });

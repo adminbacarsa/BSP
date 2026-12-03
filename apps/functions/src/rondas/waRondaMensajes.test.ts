@@ -46,6 +46,8 @@ describe('mensajes WA ronda', () => {
     assert.match(msgAyudaRonda(), /cancelar ronda/i);
     assert.match(msgQrIllegibleFoto(), /cámara|App COSP/i);
     assert.doesNotMatch(msgSinTurno(), /Libro/i);
+    assert.match(msgSinTurno(), /Presente/i);
+    assert.match(msgAyudaRonda(), /Presente/i);
     assert.doesNotMatch(msgSinSesion(), /Libro/i);
   });
 

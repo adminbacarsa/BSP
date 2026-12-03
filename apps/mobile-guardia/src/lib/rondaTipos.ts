@@ -51,6 +51,17 @@ export function etiquetaBotonRondasHoy(
   return `Rondas · ${rondas.length}`;
 }
 
+/** Ronda solo si el turno está fichado presente en el objetivo. */
+export function turnoPresenteParaRonda(shift: {
+  isPresent?: boolean | null;
+  status?: string | null;
+  isFranco?: boolean | null;
+} | null | undefined): boolean {
+  if (!shift || shift.isFranco === true) return false;
+  if (shift.isPresent === true) return true;
+  return String(shift.status || '').toUpperCase() === 'PRESENT';
+}
+
 export function cleanObjetivoRondaApp(
   id: string,
   data: Record<string, unknown>,
