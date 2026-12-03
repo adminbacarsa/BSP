@@ -26,7 +26,7 @@ import { radius, spacing } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
-import { RondaQrScanner } from '../src/components/RondaQrScanner';
+import { capturarYDecodificarQrRonda } from '../src/lib/capturarQrRonda';
 import { extraerPayloadQrRonda, RONDA_QR_MARCA_URL } from '../src/lib/rondaQrPayload';
 
 const TICK_MIN_MS = 12_000;
@@ -116,7 +116,6 @@ function RondasScreenContent() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [qrText, setQrText] = useState('');
-  const [scanOpen, setScanOpen] = useState(false);
 
   const watchRef = useRef<LocationSubscription | null>(null);
   const lastTickRef = useRef(0);
@@ -285,7 +284,6 @@ function RondasScreenContent() {
     }
     setBusy(true);
     setMsg('');
-    setScanOpen(false);
     try {
       let coords: { lat: number; lng: number } | null = null;
       try {
@@ -356,6 +354,28 @@ function RondasScreenContent() {
 
   const onEnviarQr = async () => {
     await aplicarPayloadQr(qrText);
+  };
+
+  const onAbrirCamara = async () => {
+    if (!sesionId) {
+      appAlert('Ronda', 'Primero iniciá la ronda.');
+      return;
+    }
+    setBusy(true);
+    setMsg('');
+    try {
+      const cap = await capturarYDecodificarQrRonda();
+      if (!cap.ok) {
+        if (!cap.cancelled) {
+          setMsg(cap.error);
+          appAlert('QR', cap.error);
+        }
+        return;
+      }
+      await aplicarPayloadQr(cap.payload);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const scrollBottomPad = Math.max(insets.bottom, 12) + 24;
@@ -560,15 +580,15 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Escaneá el sticker del punto. Sin app, la cámara del celular abre el mismo link
-                    web. El GPS sigue marcando los puntos que aceptan ubicación.
+                    Fotografiá el sticker del punto (abre la cámara del sistema). Sin app, también
+                    podés escanear el QR con la cámara del celu y se abre el link web.
                   </Text>
                   <CommandButton
-                    label="Abrir cámara"
+                    label="Fotografiar sticker"
                     variant="primary"
                     loading={busy}
                     disabled={busy}
-                    onPress={() => setScanOpen(true)}
+                    onPress={() => void onAbrirCamara()}
                   />
                   <TextInput
                     value={qrText}
@@ -599,13 +619,6 @@ function RondasScreenContent() {
           )}
         </ScrollView>
       </SafeAreaView>
-      <RondaQrScanner
-        visible={scanOpen}
-        onClose={() => setScanOpen(false)}
-        onPayload={(payload) => {
-          void aplicarPayloadQr(payload);
-        }}
-      />
     </>
   );
 }

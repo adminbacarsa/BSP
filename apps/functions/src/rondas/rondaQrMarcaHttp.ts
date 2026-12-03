@@ -5,9 +5,28 @@
  */
 import * as admin from 'firebase-admin';
 import * as functions from 'firebase-functions/v1';
+import { decodificarImagen, leerQr } from '../marcosLote/leerQr';
 import { marcarPuntoQrPublico } from './rondaQrMarcaCore';
 import { extraerPayloadQrRonda } from './rondasLogic';
 import type { CanalMarcaRonda } from './rondasTypes';
+
+function payloadDesdeImagenBase64(raw: unknown): string | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const b64 = s.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  if (b64.length < 32) return null;
+  try {
+    const buf = Buffer.from(b64, 'base64');
+    const rgba = decodificarImagen(buf);
+    if (!rgba) return null;
+    const decoded = leerQr(rgba);
+    if (!decoded) return null;
+    return extraerPayloadQrRonda(decoded) || decoded.trim() || null;
+  } catch (e) {
+    console.warn('[rondaQrMarca] imagen', e instanceof Error ? e.message : e);
+    return null;
+  }
+}
 
 function esc(s: string): string {
   return String(s || '')
@@ -69,8 +88,10 @@ export const rondaQrMarca = functions
     const q = req.query || {};
     const body = (req.method === 'POST' ? req.body || {} : {}) as Record<string, unknown>;
 
+    const fromImage = req.method === 'POST' ? payloadDesdeImagenBase64(body.imageBase64 || body.image) : null;
     const qrRaw = String(
-      body.p
+      fromImage
+        || body.p
         || body.qrRaw
         || body.payload
         || body.qr
@@ -84,14 +105,35 @@ export const rondaQrMarca = functions
     const lat = body.lat != null ? Number(body.lat) : q.lat != null ? Number(q.lat) : null;
     const lng = body.lng != null ? Number(body.lng) : q.lng != null ? Number(q.lng) : null;
     const canal = canalDe(body.canal || q.canal);
+    const decodeOnly = body.decodeOnly === true || String(q.decodeOnly || '') === '1';
     const wantsJson =
       req.method === 'POST'
       || String(req.get('accept') || '').includes('application/json')
-      || String(q.format || '') === 'json';
+      || String(q.format || '') === 'json'
+      || decodeOnly;
+
+    if (decodeOnly) {
+      const payload = extraerPayloadQrRonda(qrRaw);
+      if (!payload) {
+        res.status(200).json({
+          ok: false,
+          error: fromImage
+            ? 'No leí un QR de ronda en la foto. Enfocá el sticker de cerca y con buena luz.'
+            : 'Falta imagen o payload QR',
+          payload: null,
+        });
+        return;
+      }
+      res.status(200).json({ ok: true, payload });
+      return;
+    }
 
     if (!qrRaw || !extraerPayloadQrRonda(qrRaw)) {
+      const msgFoto = body.imageBase64 || body.image
+        ? 'No leí un QR de ronda en la foto. Enfocá el sticker de cerca.'
+        : 'Falta parámetro p (payload QR)';
       if (wantsJson) {
-        res.status(400).json({ ok: false, error: 'Falta parámetro p (payload QR)' });
+        res.status(400).json({ ok: false, error: msgFoto });
         return;
       }
       res.status(400).send(
