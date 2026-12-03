@@ -4,7 +4,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -26,7 +25,7 @@ import { radius, spacing } from '../src/theme/tokens';
 import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
-import { capturarYDecodificarQrRonda } from '../src/lib/capturarQrRonda';
+import { escanearQrRonda } from '../src/lib/escanearQrRonda';
 import { extraerPayloadQrRonda, RONDA_QR_MARCA_URL } from '../src/lib/rondaQrPayload';
 
 const TICK_MIN_MS = 12_000;
@@ -115,7 +114,6 @@ function RondasScreenContent() {
   const [rondaNombreSesion, setRondaNombreSesion] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const [qrText, setQrText] = useState('');
 
   const watchRef = useRef<LocationSubscription | null>(null);
   const lastTickRef = useRef(0);
@@ -335,7 +333,6 @@ function RondasScreenContent() {
       const nombre = data.marca?.puntoNombre || data.puntoNombre;
       if (data.ok && nombre) {
         setMsg(`OK: ${nombre}`);
-        setQrText('');
       } else {
         setMsg(data.mensaje || data.error || `Validación: ${data.validacion || '—'}`);
       }
@@ -352,11 +349,7 @@ function RondasScreenContent() {
     }
   };
 
-  const onEnviarQr = async () => {
-    await aplicarPayloadQr(qrText);
-  };
-
-  const onAbrirCamara = async () => {
+  const onAbrirScanner = async () => {
     if (!sesionId) {
       appAlert('Ronda', 'Primero iniciá la ronda.');
       return;
@@ -364,7 +357,7 @@ function RondasScreenContent() {
     setBusy(true);
     setMsg('');
     try {
-      const cap = await capturarYDecodificarQrRonda();
+      const cap = await escanearQrRonda();
       if (!cap.ok) {
         if (!cap.cancelled) {
           setMsg(cap.error);
@@ -580,38 +573,14 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Fotografiá el sticker del punto (abre la cámara del sistema). Sin app, también
-                    podés escanear el QR con la cámara del celu y se abre el link web.
+                    Abrí el escáner, apuntá al sticker del punto y se marca solo.
                   </Text>
                   <CommandButton
-                    label="Fotografiar sticker"
+                    label="Escanear QR"
                     variant="primary"
                     loading={busy}
                     disabled={busy}
-                    onPress={() => void onAbrirCamara()}
-                  />
-                  <TextInput
-                    value={qrText}
-                    onChangeText={setQrText}
-                    placeholder="Pegá URL o COSP-RONDA|… (opcional)"
-                    placeholderTextColor={palette.onSurfaceMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[
-                      styles.input,
-                      {
-                        color: palette.onSurface,
-                        borderColor: palette.outline,
-                        backgroundColor: palette.inputBg || palette.card,
-                      },
-                    ]}
-                  />
-                  <CommandButton
-                    label="Enviar pegado"
-                    variant="secondary"
-                    loading={busy}
-                    disabled={busy || !qrText.trim()}
-                    onPress={() => void onEnviarQr()}
+                    onPress={() => void onAbrirScanner()}
                   />
                 </CommandCard>
               ) : null}
@@ -650,12 +619,4 @@ const styles = StyleSheet.create({
   },
   puntoOrden: { fontSize: 14, fontWeight: '900', width: 22 },
   puntoNombre: { fontSize: 15, fontWeight: '800' },
-  input: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    fontWeight: '600',
-  },
 });

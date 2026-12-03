@@ -98,6 +98,7 @@ export interface MarcaRondaLite {
   objectiveId: string;
   createdAtMs: number;
   validacion?: ValidacionMarcaRonda | string;
+  empleadoNombre?: string;
 }
 
 export interface ResumenCumplimientoRonda {
@@ -126,6 +127,17 @@ export interface ResumenTiemposRonda {
   duracionEstimadaMinutos: number;
   /** Ventana sugerida para alerta de vuelta (duración + margen). */
   umbralAlertaVueltaMinutos: number;
+}
+
+/** Lite para el tablero: quién está haciendo la ronda ahora. */
+export interface SesionActivaTablero {
+  id: string;
+  rondaId: string;
+  objectiveId: string;
+  empleadoNombre: string;
+  canalInicio?: string;
+  startedAtMs: number;
+  expiresAtMs: number;
 }
 
 /** Sesión de track GPS/QR en vivo (App o WhatsApp). */

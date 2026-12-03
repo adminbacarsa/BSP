@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, MapPin, Navigation, RefreshCw } from 'lucide-react';
+import { ChevronDown, MapPin, Navigation, RefreshCw, User } from 'lucide-react';
 import RondaCircuitoStepper from '@/components/admin/rondas/RondaCircuitoStepper';
 import {
   etiquetaDiasRonda,
@@ -11,7 +11,7 @@ import {
   resumenTiemposRonda,
   tonoEstadoCumplimiento,
 } from '@/lib/rondas/rondasLogic';
-import type { MarcaRondaLite, ObjetivoRonda } from '@/lib/rondas/rondasTypes';
+import type { MarcaRondaLite, ObjetivoRonda, SesionActivaTablero } from '@/lib/rondas/rondasTypes';
 import type { ObjetivoLiteRonda } from '@/services/rondasService';
 
 const TONO_BADGE = {
@@ -50,6 +50,7 @@ export default function RondasTablero({
   objectives,
   rondas,
   marcas,
+  sesionesActivas = [],
   nowMs,
   loading,
   filtro,
@@ -58,6 +59,7 @@ export default function RondasTablero({
   objectives: ObjetivoLiteRonda[];
   rondas: ObjetivoRonda[];
   marcas: MarcaRondaLite[];
+  sesionesActivas?: SesionActivaTablero[];
   nowMs: number;
   loading?: boolean;
   filtro: string;
@@ -211,6 +213,31 @@ export default function RondasTablero({
                   const marcasObj = marcas.filter((m) => m.objectiveId === ronda.objectiveId);
                   const abierta = !!abiertas[rid];
                   const etiqueta = demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado);
+                  const quienes = sesionesActivas
+                    .filter(
+                      (s) =>
+                        s.rondaId === String(ronda.id || '')
+                        && s.expiresAtMs > nowMs,
+                    )
+                    .sort((a, b) => b.startedAtMs - a.startedAtMs);
+                  let quienTxt = quienes
+                    .map((s) => s.empleadoNombre)
+                    .filter(Boolean)
+                    .join(' · ');
+                  // Sin sesión ACTIVA: última marca del circuito (libro) si está EN_CURSO.
+                  if (!quienTxt && (res.estado === 'EN_CURSO' || demora)) {
+                    const ultimaConNombre = marcas
+                      .filter(
+                        (m) =>
+                          m.rondaId === String(ronda.id || '')
+                          && m.empleadoNombre
+                          && m.createdAtMs > 0,
+                      )
+                      .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+                    if (ultimaConNombre?.empleadoNombre) {
+                      quienTxt = ultimaConNombre.empleadoNombre;
+                    }
+                  }
 
                   return (
                     <div
@@ -232,6 +259,15 @@ export default function RondasTablero({
                               {etiqueta}
                             </span>
                           </div>
+                          {quienTxt ? (
+                            <p className="text-[12px] font-bold text-indigo-700 mt-1 flex items-center gap-1.5">
+                              <User size={12} className="flex-shrink-0" />
+                              {quienTxt}
+                              {quienes[0]?.canalInicio
+                                ? ` · ${String(quienes[0].canalInicio).toUpperCase()}`
+                                : ''}
+                            </p>
+                          ) : null}
                           <p className="text-[11px] text-slate-600 mt-0.5 font-medium">
                             {res.puntosHechos}/{res.puntosActivos} puntos
                             {ronda.frecuenciaMinutos

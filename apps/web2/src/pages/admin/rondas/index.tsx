@@ -12,7 +12,7 @@ import {
   type ObjetivoLiteRonda,
   type ObjetivoRondaDoc,
 } from '@/services/rondasService';
-import type { MarcaRondaLite } from '@/lib/rondas/rondasTypes';
+import type { MarcaRondaLite, SesionActivaTablero } from '@/lib/rondas/rondasTypes';
 import { db, onSnapshotFresh } from '@/lib/firebase';
 import {
   collection,
@@ -35,6 +35,7 @@ export default function RondasPage() {
   const [assignedIds, setAssignedIds] = useState<string[]>([]);
   const [rondas, setRondas] = useState<ObjetivoRondaDoc[]>([]);
   const [marcas, setMarcas] = useState<MarcaRondaLite[]>([]);
+  const [sesionesActivas, setSesionesActivas] = useState<SesionActivaTablero[]>([]);
   const [loadingObj, setLoadingObj] = useState(true);
   const [filtro, setFiltro] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -128,6 +129,11 @@ export default function RondasPage() {
             rondaId: data.rondaId ? String(data.rondaId) : undefined,
             createdAtMs: createdAt?.toMillis?.() ?? 0,
             validacion: data.validacion ? String(data.validacion) : undefined,
+            empleadoNombre: data.empleadoNombre
+              ? String(data.empleadoNombre).trim()
+              : data.employeeName
+                ? String(data.employeeName).trim()
+                : undefined,
           };
         });
         if (isSuperAdmin || canReadModule('OPERATIONS') || !assignedIds.length) {
@@ -138,6 +144,46 @@ export default function RondasPage() {
         setMarcas(rows.filter((m) => set.has(m.objectiveId)));
       },
       () => setMarcas([]),
+    );
+  }, [empresaId, canRead, assignedIds, isSuperAdmin, canReadModule]);
+
+  // Sesiones ACTIVA: quién está haciendo cada circuito ahora.
+  useEffect(() => {
+    if (!empresaId || !canRead) {
+      setSesionesActivas([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'ronda_sesiones'),
+      where('empresaId', '==', empresaId),
+      where('estado', '==', 'ACTIVA'),
+      limit(100),
+    );
+    return onSnapshotFresh(
+      q,
+      (snap) => {
+        const now = Date.now();
+        let rows: SesionActivaTablero[] = snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              rondaId: String(data.rondaId || ''),
+              objectiveId: String(data.objectiveId || ''),
+              empleadoNombre: String(data.empleadoNombre || 'Guardia').trim() || 'Guardia',
+              canalInicio: data.canalInicio ? String(data.canalInicio) : undefined,
+              startedAtMs: Number(data.startedAtMs) || 0,
+              expiresAtMs: Number(data.expiresAtMs) || 0,
+            };
+          })
+          .filter((s) => s.expiresAtMs > now && s.rondaId);
+        if (!(isSuperAdmin || canReadModule('OPERATIONS') || !assignedIds.length)) {
+          const set = new Set(assignedIds);
+          rows = rows.filter((s) => set.has(s.objectiveId));
+        }
+        setSesionesActivas(rows);
+      },
+      () => setSesionesActivas([]),
     );
   }, [empresaId, canRead, assignedIds, isSuperAdmin, canReadModule]);
 
@@ -212,6 +258,7 @@ export default function RondasPage() {
             objectives={scopedObjectives}
             rondas={rondas}
             marcas={marcas}
+            sesionesActivas={sesionesActivas}
             nowMs={nowMs}
             loading={loadingObj}
             filtro={filtro}
