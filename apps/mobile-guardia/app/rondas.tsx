@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -8,14 +8,12 @@ import {
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { LocationSubscription } from 'expo-location';
 import { usePortalAuth } from '../src/context/PortalAuthContext';
 import { useEmployeeShifts } from '../src/hooks/useEmployeeShifts';
 import { useRondasObjetivo } from '../src/hooks/useRondasObjetivo';
 import { heroShift } from '../src/lib/shifts';
 import { getPortalCallables } from '../src/lib/portal';
 import { mapPortalCallableError } from '../src/lib/mapPortalCallableError';
-import { watchCoordsRonda } from '../src/lib/rondaLocation';
 import {
   puntosActivosApp,
   turnoPresenteParaRonda,
@@ -32,6 +30,37 @@ import { appAlert } from '@/lib/appAlert';
 import { setRondaScanListener } from '../src/lib/rondaScanBridge';
 
 const TICK_MIN_MS = 12_000;
+
+type RondaBoundaryProps = { children: ReactNode; onBack: () => void };
+type RondaBoundaryState = { error: string | null };
+
+class RondaErrorBoundary extends Component<RondaBoundaryProps, RondaBoundaryState> {
+  state: RondaBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: unknown): RondaBoundaryState {
+    return { error: error instanceof Error ? error.message : 'Error al abrir rondas' };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <SafeAreaView style={{ flex: 1, backgroundColor: '#fff5f5', padding: 16 }}>
+          <Stack.Screen options={{ title: 'Rondas' }} />
+          <CommandCard title="No se pudo abrir la ronda">
+            <Text style={{ color: '#334155', lineHeight: 20, marginBottom: 12 }}>
+              {this.state.error}
+            </Text>
+            <Text style={{ color: '#64748b', lineHeight: 20, marginBottom: 16 }}>
+              Alternativa: abrí la cámara del teléfono, apuntá al sticker del punto y se marca solo.
+            </Text>
+            <CommandButton label="Volver a Hoy" variant="secondary" onPress={this.props.onBack} />
+          </CommandCard>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function nombreEmpleado(employee: {
   lastName?: string;
@@ -56,9 +85,12 @@ function formatExpira(ms: number | null): string {
 }
 
 export default function RondasScreen() {
+  const router = useRouter();
   return (
     <RequireAuth>
-      <RondasScreenContent />
+      <RondaErrorBoundary onBack={() => router.back()}>
+        <RondasScreenContent />
+      </RondaErrorBoundary>
     </RequireAuth>
   );
 }
@@ -118,7 +150,7 @@ function RondasScreenContent() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
-  const watchRef = useRef<LocationSubscription | null>(null);
+  const watchRef = useRef<{ remove: () => void } | null>(null);
   const lastTickRef = useRef(0);
   const sesionIdRef = useRef<string | null>(null);
 
@@ -195,6 +227,8 @@ function RondasScreenContent() {
     async (sid: string) => {
       detenerWatch();
       try {
+        // expo-location solo al iniciar GPS (import estático puede tumbar /rondas en web).
+        const { watchCoordsRonda } = await import('../src/lib/rondaLocation');
         watchRef.current = await watchCoordsRonda((lat, lng) => {
           if (sesionIdRef.current !== sid) return;
           void enviarTick(lat, lng, sid);
@@ -356,10 +390,7 @@ function RondasScreenContent() {
         const scan = await escanearQrRondaNativo();
         if (!scan.ok) {
           if (!scan.cancelled) {
-            appAlert(
-              'Escanear QR',
-              `${scan.mensaje}\n\nAlternativa: abrí la cámara del teléfono, apuntá al sticker y se marca solo.`,
-            );
+            appAlert('Escanear QR', scan.mensaje);
           }
           return;
         }
@@ -588,8 +619,8 @@ function RondasScreenContent() {
               {trackActivo ? (
                 <CommandCard title="Marcar con QR">
                   <Text style={[styles.meta, { color: palette.onSurfaceMuted }]}>
-                    Tocá Escanear: abre el lector del sistema (sin foto). Si falla, usá la cámara del
-                    teléfono sobre el sticker: se marca solo.
+                    Tocá Escanear para el lector de la app. Si no está disponible en esta
+                    instalación: abrí la cámara del teléfono, apuntá al sticker y se marca solo.
                   </Text>
                   <CommandButton
                     label="Escanear QR"
