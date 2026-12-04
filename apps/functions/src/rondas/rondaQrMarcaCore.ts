@@ -3,7 +3,7 @@
  * Misma validación que rondaSesionQr (aplicarQrSesion).
  */
 import * as admin from 'firebase-admin';
-import { aplicarQrSesion, normPhoneRonda } from './rondaSesionMotor';
+import { aplicarQrSesion, normPhoneRonda, sesionExpirada } from './rondaSesionMotor';
 import {
   buscarSesionActivaPorPhone,
   buscarSesionesActivasPorObjetivo,
@@ -12,6 +12,16 @@ import {
 } from './rondaSesionPersist';
 import { extraerPayloadQrRonda, parsePayloadQrPunto } from './rondasLogic';
 import type { CanalMarcaRonda, RondaSesion } from './rondasTypes';
+
+function sesionUsable(
+  sesion: (RondaSesion & { id: string }) | null,
+  nowMs: number,
+): sesion is RondaSesion & { id: string } {
+  if (!sesion) return false;
+  if (sesion.estado !== 'ACTIVA') return false;
+  if (sesionExpirada(sesion, nowMs)) return false;
+  return true;
+}
 
 export type MarcaQrPublicInput = {
   qrRaw: string;
@@ -71,10 +81,15 @@ export async function marcarPuntoQrPublico(
 
   let sesion: (RondaSesion & { id: string }) | null = null;
   const sesionIdIn = String(input.sesionId || '').trim();
+  // localStorage del browser puede traer un sesionId viejo (CANCELADA/VENCIDA):
+  // no bloquear el mark — caer a phone / objetivo.
   if (sesionIdIn) {
     const snap = await db.collection('ronda_sesiones').doc(sesionIdIn).get();
     if (snap.exists) {
-      sesion = { ...(snap.data() as RondaSesion), id: snap.id };
+      const candidate = { ...(snap.data() as RondaSesion), id: snap.id };
+      if (sesionUsable(candidate, nowMs)) {
+        sesion = candidate;
+      }
     }
   }
 
@@ -83,7 +98,7 @@ export async function marcarPuntoQrPublico(
     sesion = await buscarSesionActivaPorPhone(db, parsed.empresaId, phone);
   }
 
-  // Sin celular: usar la sesión activa del objetivo (quien inició «ronda»).
+  // Sin celular: usar la sesión activa del objetivo (quien inició «ronda» / App).
   if (!sesion) {
     const activas = await buscarSesionesActivasPorObjetivo(
       db,
@@ -108,7 +123,7 @@ export async function marcarPuntoQrPublico(
     }
   }
 
-  if (!sesion) {
+  if (!sesionUsable(sesion, nowMs)) {
     return {
       ok: false,
       error:

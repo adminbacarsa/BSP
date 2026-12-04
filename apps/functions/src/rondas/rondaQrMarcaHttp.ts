@@ -222,7 +222,10 @@ export const rondaQrMarca = functions
         res.status(200).send(
           htmlPage({
             title: 'No marcado',
-            body: `<h1>No se pudo marcar</h1><p class="err">${esc(result.error || result.mensaje || 'Error')}</p><p class="hint">Si no iniciaste la ronda, escribí «ronda» en el grupo SP o usá la App COSP Guardia. Después volvé a escanear el sticker.</p>`,
+            body: `<h1>No se pudo marcar</h1><p class="err">${esc(result.error || result.mensaje || 'Error')}</p><p class="hint">Si no iniciaste la ronda, escribí «ronda» en el grupo SP o usá la App COSP Guardia. Después volvé a escanear el sticker.</p>
+            <script>
+              try { localStorage.removeItem('cosp_ronda_sesionId'); } catch (e) {}
+            </script>`,
           }),
         );
         return;
