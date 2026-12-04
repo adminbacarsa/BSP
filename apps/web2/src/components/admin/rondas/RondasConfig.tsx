@@ -756,23 +756,33 @@ export default function RondasConfig({
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-mono bg-white disabled:opacity-60"
                       />
                       <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          disabled={!canEdit}
-                          value={p.radioM}
-                          onChange={(e) =>
-                            updatePunto(p.id, {
-                              radioM: Number(e.target.value) > 0 ? Number(e.target.value) : RADIO_PUNTO_DEFAULT_M,
-                            })
-                          }
-                          placeholder="Radio m"
-                          className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
-                        />
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] font-black uppercase text-slate-400 ml-0.5">
+                            Radio GPS (m)
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            disabled={!canEdit}
+                            value={p.radioM}
+                            onChange={(e) =>
+                              updatePunto(p.id, {
+                                radioM:
+                                  Number(e.target.value) > 0
+                                    ? Number(e.target.value)
+                                    : RADIO_PUNTO_DEFAULT_M,
+                              })
+                            }
+                            placeholder="ej. 25"
+                            title="Metros de tolerancia para marcar por GPS. Este valor es el que usa la App."
+                            className="px-2.5 py-2 rounded-xl border border-slate-200 text-xs font-bold bg-white disabled:opacity-60"
+                          />
+                        </label>
                         {canEdit && (
                           <button
                             type="button"
                             onClick={() => usarGpsObjetivo(p.id)}
-                            className="py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
+                            className="self-end py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase flex items-center justify-center gap-1"
                           >
                             <MapPin size={12} /> GPS obj.
                           </button>

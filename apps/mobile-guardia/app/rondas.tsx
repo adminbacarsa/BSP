@@ -35,7 +35,8 @@ import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
 import { setRondaScanListener } from '../src/lib/rondaScanBridge';
 
-const TICK_MIN_MS = 12_000;
+/** Tick al servidor: más frecuente que el dwell (3 s) para poder marcar al detenerte. */
+const TICK_MIN_MS = 5_000;
 
 type RondaBoundaryProps = { children: ReactNode; onBack: () => void };
 type RondaBoundaryState = { error: string | null };

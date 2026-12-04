@@ -5,7 +5,7 @@
 import {
   puntoEnRadio,
   puntosActivos,
-  radioGpsPorMedio,
+  radioEfectivoPunto,
   validarMarcaPunto,
 } from './rondasLogic';
 import type {
@@ -19,8 +19,8 @@ import type {
 /** Duración default del track en vivo (~30 min). */
 export const DURACION_SESION_MS = 30 * 60 * 1000;
 
-/** Segundos dentro del radio antes de auto-marcar por GPS. */
-export const DWELL_GPS_MS = 12_000;
+/** Permanencia mínima dentro del radio antes de auto-marcar por GPS. */
+export const DWELL_GPS_MS = 5_000;
 
 export function normPhoneRonda(value: unknown): string {
   return String(value || '')
@@ -162,7 +162,7 @@ export function aplicarTickGps(input: {
   }
 
   if (siguiente && modoAceptaGpsSolo(siguiente.modo)) {
-    const radioM = radioGpsPorMedio(input.ronda.medioDesplazamiento);
+    const radioM = radioEfectivoPunto(siguiente, input.ronda.medioDesplazamiento);
     const geo = puntoEnRadio(siguiente, { lat, lng }, { radioM });
     if (!geo.ok) {
       delete dwell[siguiente.id];
@@ -239,7 +239,6 @@ export function aplicarQrSesion(input: {
   }
 
   const activos = puntosActivos(input.ronda);
-  const radioM = radioGpsPorMedio(input.ronda.medioDesplazamiento);
   const match = activos.find((p) => {
     const res = validarMarcaPunto({
       punto: p,
@@ -249,7 +248,7 @@ export function aplicarQrSesion(input: {
       coords: input.coords ?? (sesion.lastLat != null && sesion.lastLng != null
         ? { lat: sesion.lastLat, lng: sesion.lastLng }
         : null),
-      radioM,
+      radioM: radioEfectivoPunto(p, input.ronda.medioDesplazamiento),
     });
     return res.qrOk;
   });
@@ -286,7 +285,7 @@ export function aplicarQrSesion(input: {
     objectiveId: sesion.objectiveId,
     qrPayload: input.qrPayload,
     coords,
-    radioM,
+    radioM: radioEfectivoPunto(match, input.ronda.medioDesplazamiento),
   });
 
   if (!res.ok) {

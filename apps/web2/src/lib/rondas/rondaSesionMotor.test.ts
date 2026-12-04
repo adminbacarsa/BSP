@@ -267,7 +267,7 @@ test('cascada GPS: un solo punto por tick aunque estén cerca', () => {
     ],
   };
   const s0 = sesionBase(now);
-  // Exacto en A: con radio 80 marcaría los 3; cascada + radio por medio solo A.
+  // Exacto en A: radioM 80 marcaría los 3; la cascada solo A.
   const t = aplicarTickGps({
     sesion: s0,
     ronda: r,
@@ -279,6 +279,47 @@ test('cascada GPS: un solo punto por tick aunque estén cerca', () => {
   assert.equal(t.nuevasMarcas.length, 1);
   assert.equal(t.nuevasMarcas[0].puntoId, 'a');
   assert.deepEqual(t.sesion.puntosHechos, ['a']);
+});
+
+test('geocerca respeta radioM del punto (no el default del medio)', () => {
+  const now = 1_700_000_000_000;
+  const r: ObjetivoRonda = {
+    ...ronda(),
+    medioDesplazamiento: 'PIE',
+    puntos: [
+      {
+        id: 'p1',
+        nombre: 'Portón',
+        orden: 1,
+        activo: true,
+        modo: 'gps',
+        lat: -34.6,
+        lng: -58.4,
+        radioM: 5,
+        qrToken: 'ABC123',
+      },
+    ],
+  };
+  // ~9 m al norte: fuera de radioM 5 aunque el medio PIE sea 10.
+  const lejos = aplicarTickGps({
+    sesion: sesionBase(now),
+    ronda: r,
+    coords: { lat: -34.59992, lng: -58.4 },
+    nowMs: now + 5_000,
+    canal: 'APP',
+    dwellMs: 0,
+  });
+  assert.equal(lejos.nuevasMarcas.length, 0);
+
+  const cerca = aplicarTickGps({
+    sesion: sesionBase(now),
+    ronda: { ...r, puntos: [{ ...r.puntos[0], radioM: 25 }] },
+    coords: { lat: -34.59992, lng: -58.4 },
+    nowMs: now + 5_000,
+    canal: 'APP',
+    dwellMs: 0,
+  });
+  assert.equal(cerca.nuevasMarcas.length, 1);
 });
 
 test('sesión vencida no acepta ticks', () => {

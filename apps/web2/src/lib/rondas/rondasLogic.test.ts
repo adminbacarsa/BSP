@@ -16,6 +16,7 @@ import {
   extraerPayloadQrRonda,
   RONDA_QR_MARCA_BASE_URL,
   puntoEnRadio,
+  radioEfectivoPunto,
   radioGpsPorMedio,
   RADIO_GPS_PIE_M,
   RADIO_GPS_VEHICULO_M,
@@ -139,6 +140,15 @@ test('radio GPS por medio: pie 10 m / moto-auto 20 m', () => {
   assert.equal(pie.ok, false);
   assert.equal(moto.ok, true);
   assert.equal(puntoEnRadio({ lat: 0, lng: 0, radioM: 80 }, cerca).ok, false);
+});
+
+test('radioEfectivoPunto prioriza radioM del punto', () => {
+  assert.equal(radioEfectivoPunto({ radioM: 25 }, 'PIE'), 25);
+  assert.equal(radioEfectivoPunto({ radioM: 0 }, 'PIE'), RADIO_GPS_PIE_M);
+  assert.equal(radioEfectivoPunto({ radioM: 0 }, 'MOTO'), RADIO_GPS_VEHICULO_M);
+  const punto = { lat: -34.6, lng: -58.4, radioM: 25 };
+  const a15 = { lat: -34.599865, lng: -58.4 };
+  assert.equal(puntoEnRadio(punto, a15, { radioM: radioEfectivoPunto(punto, 'PIE') }).ok, true);
 });
 
 test('cumplimiento: pendiente sin marcas, en curso parcial, al día completo', () => {

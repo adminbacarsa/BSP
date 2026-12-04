@@ -73,10 +73,20 @@ export function etiquetaMedioRonda(medio: MedioDesplazamientoRonda | null | unde
   return MEDIOS_RONDA.find((m) => m.id === id)?.label || 'A pie';
 }
 
-/** Radio de geocerca GPS según medio de la ronda (no el radioM histórico de 80 m). */
+/** Fallback si el punto no tiene radioM (>0). */
 export function radioGpsPorMedio(medio: MedioDesplazamientoRonda | null | undefined): number {
   const id = normalizarMedioDesplazamiento(medio);
   return id === 'PIE' ? RADIO_GPS_PIE_M : RADIO_GPS_VEHICULO_M;
+}
+
+/** Radio que manda en geocerca: el del punto (editable en admin); si falta, el del medio. */
+export function radioEfectivoPunto(
+  punto: Pick<PuntoRonda, 'radioM'>,
+  medio?: MedioDesplazamientoRonda | null,
+): number {
+  const r = Number(punto.radioM);
+  if (Number.isFinite(r) && r > 0) return r;
+  return radioGpsPorMedio(medio);
 }
 
 export function nuevoIdPunto(): string {
