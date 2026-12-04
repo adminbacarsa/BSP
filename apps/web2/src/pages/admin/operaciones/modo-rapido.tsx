@@ -6840,14 +6840,16 @@ export default function ModoRapidoPage() {
         className={`mr-root flex flex-col bg-white ${pantallaCompleta ? 'fixed inset-0 z-[1100] h-screen w-screen' : 'relative h-[calc(100vh-56px)]'}`}
       >
         <header className="flex items-center gap-2 px-4 py-2 bg-white border-b border-slate-200 flex-shrink-0 min-h-11">
-          <button
-            type="button"
-            onClick={() => void router.push('/admin/operaciones?classic=1')}
-            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
-            title="Volver al Centro de Control clásico"
-          >
-            <ArrowLeft size={15} />
-          </button>
+          {!preferOpsRapido && (
+            <button
+              type="button"
+              onClick={() => void router.push('/admin/operaciones?classic=1')}
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+              title="Volver al Centro de Control clásico"
+            >
+              <ArrowLeft size={15} />
+            </button>
+          )}
           <Zap size={14} className="text-emerald-600 ml-1" />
           <span className="text-sm font-black text-slate-800">CC Modo Rápido</span>
           {session.hasRoomManual && (
