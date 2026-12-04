@@ -432,6 +432,8 @@ export default function CRMPage() {
   const [proformaExporting, setProformaExporting] = useState(false);
   const [empMetaMap, setEmpMetaMap] = useState<Record<string, { legajo?: string; name?: string }>>({});
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const lastEmpresaScopeRef = useRef({ empresaId: '', migracionCompleta: false });
+  const crmRestoredRef = useRef(false);
   const [clientPurchaseOrders, setClientPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [proformaBillingRows, setProformaBillingRows] = useState<ProformaBillingRow[]>([]);
   const [proformaAdicionalHours, setProformaAdicionalHours] = useState(0);
@@ -440,8 +442,14 @@ export default function CRMPage() {
   const [proformaDetailModeOverride, setProformaDetailModeOverride] = useState(false);
 
   useEffect(() => {
-    setSelectedClient(null);
-    setView('list');
+    const prev = lastEmpresaScopeRef.current;
+    const empresaChanged = prev.empresaId !== empresaId;
+    lastEmpresaScopeRef.current = { empresaId, migracionCompleta };
+    if (empresaChanged) {
+      setSelectedClient(null);
+      setView('list');
+      crmRestoredRef.current = false;
+    }
     void fetchClients();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [empresaId, migracionCompleta]);
@@ -471,7 +479,6 @@ export default function CRMPage() {
     };
   }, [selectedClient?.id, empresaId, scopeEmpresa]);
 
-  const crmRestoredRef = useRef(false);
   useEffect(() => {
     if (!router.isReady || loadingClients) return;
     const qid = String(router.query.clientId ?? '').trim();
@@ -613,14 +620,20 @@ export default function CRMPage() {
     return fresh;
   };
 
-  const openClientDetail = async (c: { id: string; name?: string }) => {
+  const openClientDetail = async (c: { id: string; name?: string; [key: string]: unknown }) => {
+    const fromList = clients.find((x) => x.id === c.id);
+    const seed = fromList ? { ...fromList } : { ...c, id: c.id };
+    setSelectedClient(seed);
+    setView('detail');
+    setIsEditingInfo(false);
     try {
       const fresh = await assertClientWritable(c.id, c.name);
       setSelectedClient(fresh);
-      setView('detail');
       await loadClientFullData(fresh);
       loadPortalUserForClient(fresh.id);
     } catch (e: unknown) {
+      setView('list');
+      setSelectedClient(null);
       toast.error(isTenantIsolationError(e) ? e.message : (e instanceof Error ? e.message : 'No se puede abrir este cliente'));
     }
   };
@@ -968,8 +981,43 @@ export default function CRMPage() {
             : planMode === 'both'
               ? official.planPublished + official.planDraft
               : official.planPublished;
-          if (planMode === 'published' && start && end) {
-            const scopeEmpresa = shouldScopeQueriesToEmpresa(empresaId, migracionCompleta);
+
+          // Pintar YA con el libro: el gráfico no espera turnos ni N getDoc de planificacion_estados.
+          const earlyBuilt = storePeriodMetrics(selectedPeriodKey, byClient);
+          const earlyTrend = trendSeriesFromBuckets(bucketsEarly);
+          setClientMetricsMap(earlyBuilt.metrics);
+          setGlobalMetrics({
+            totalSold: official.sla,
+            totalPlanned,
+            totalExecuted: official.worked,
+            criticalClients: [],
+          });
+          setCrmTrendSeries(earlyTrend);
+          setMetricsUpdatedAt(new Date());
+          setCalculatingMetrics(false);
+          setMetricsLoadProgress(null);
+          setDashboardIsStale(true);
+
+          const scopeEmpresa = shouldScopeQueriesToEmpresa(empresaId, migracionCompleta);
+          const daysPromise = book.days && book.days.length > 0
+            ? Promise.resolve(book.days)
+            : fetchHoursLedgerDays(empresaId, selectedPeriodKey).catch(() => [] as HoursLedgerDayRow[]);
+          const slaPromise = fetchSlaRowsForCrmDashboard(
+            clients.map((c) => ({ id: c.id, name: c.name, legalName: c.legalName, objetivos: c.objetivos || [], empresaId })),
+            { empresaId, scopeEmpresa, migracionCompleta },
+          );
+
+          // Serie diaria apenas llegan los días (no espera el ajuste de plan).
+          void daysPromise.then((ledgerDays) => {
+            if (runId !== metricsRunRef.current) return;
+            const dailyTrend = dailyTrendFromLedgerDays(ledgerDays, planMode, rangeYear, rangeMonth + 1);
+            if (!dailyTrend.some((p) => p.sla > 0 || p.planificado > 0 || p.ejecutado > 0)) return;
+            setCrmTrendSeries(dailyTrend);
+          });
+
+          // Ajuste fino de plan publicado (turnos + N estados): en paralelo con SLA; no bloquea el primer paint.
+          const planRefinePromise = (async () => {
+            if (!(planMode === 'published' && start && end)) return totalPlanned;
             const turnosPlanRaw = await fetchCrmDashboardTurnos(
               empresaId,
               scopeEmpresa,
@@ -978,7 +1026,7 @@ export default function CRMPage() {
               clientRefsPlan,
               migracionCompleta,
             );
-            // Mismo universo que el libro: el plan oficial es el de cronogramas publicados.
+            if (runId !== metricsRunRef.current) return totalPlanned;
             const publishedIdsPlan = new Set<string>();
             const planObjectiveIds = new Set<string>();
             for (const c of clientRefsPlan) {
@@ -992,29 +1040,28 @@ export default function CRMPage() {
               if (!estado || estado.data.publishedAt == null || estado.data.publishedAt === '') return;
               publishedIdsPlan.add(oid);
             }));
+            if (runId !== metricsRunRef.current) return totalPlanned;
             const turnosPlan = onlyPublishedObjectiveTurnos(turnosPlanRaw, publishedIdsPlan);
-            totalPlanned = 0;
+            let nextPlanned = 0;
             for (const c of clientRefsPlan) {
               const planned = Math.round(sumPlannedHoursForClient(turnosPlan, c, { start, end }));
               const row = byClient[c.id] || { sla: 0, planned: 0, real: 0 };
               row.planned = planned;
               byClient[c.id] = row;
-              totalPlanned += planned;
+              nextPlanned += planned;
             }
-          }
-          const { metrics } = storePeriodMetrics(selectedPeriodKey, byClient);
-          const [slaRows, ledgerDays] = await Promise.all([
-            fetchSlaRowsForCrmDashboard(
-              clients.map((c) => ({ id: c.id, name: c.name, legalName: c.legalName, objetivos: c.objetivos || [], empresaId })),
-              { empresaId, scopeEmpresa: shouldScopeQueriesToEmpresa(empresaId, migracionCompleta), migracionCompleta },
-            ),
-            book.days && book.days.length > 0
-              ? Promise.resolve(book.days)
-              : fetchHoursLedgerDays(empresaId, selectedPeriodKey).catch(() => [] as HoursLedgerDayRow[]),
+            return nextPlanned;
+          })();
+
+          const [refinedPlanned, slaRows, ledgerDays] = await Promise.all([
+            planRefinePromise,
+            slaPromise,
+            daysPromise,
           ]);
           if (runId !== metricsRunRef.current) return;
+          totalPlanned = refinedPlanned;
+          const { metrics } = storePeriodMetrics(selectedPeriodKey, byClient);
           const footprint = slaFootprintFromServices(slaRows, start, end);
-          // Gráfico diario desde el libro; sin detalle (preview en segundo plano) cae al total del mes.
           const dailyTrend = dailyTrendFromLedgerDays(ledgerDays, planMode, rangeYear, rangeMonth + 1);
           const trend = dailyTrend.some((p) => p.sla > 0 || p.planificado > 0 || p.ejecutado > 0)
             ? dailyTrend
@@ -1033,6 +1080,7 @@ export default function CRMPage() {
           metricsCache.current.set(cacheKey, { metrics, trend, updatedAt: now, footprint });
           setCalculatingMetrics(false);
           setMetricsLoadProgress(null);
+          setDashboardIsStale(false);
           return;
         }
       } catch (err) {
@@ -1895,6 +1943,9 @@ export default function CRMPage() {
       setCrmTrendSeries([]);
       setSlaFootprint(null);
       setGlobalMetrics({ totalSold: 0, totalPlanned: 0, totalExecuted: 0, criticalClients: [] });
+      setCalculatingMetrics(false);
+      setMetricsLoadProgress(null);
+      setDashboardIsStale(false);
       return;
     }
     void calculateDashboardMetrics();
@@ -2909,12 +2960,12 @@ export default function CRMPage() {
             return (
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {(c.contactName || c.contactPhone || c.contactEmail) && (
+                  {(c.contactName || c.phone || c.email) && (
                     <div className="bg-white dark:bg-slate-800 p-3 rounded-xl border dark:border-slate-700">
                       <p className="text-[9px] font-black uppercase text-slate-400 mb-1">Contacto</p>
                       {c.contactName && <p className="text-xs font-black text-slate-700 dark:text-white">{c.contactName}</p>}
-                      {c.contactPhone && <p className="text-[10px] text-slate-400">{c.contactPhone}</p>}
-                      {c.contactEmail && <p className="text-[10px] text-slate-400 truncate">{c.contactEmail}</p>}
+                      {c.phone && <p className="text-[10px] text-slate-400">{c.phone}</p>}
+                      {c.email && <p className="text-[10px] text-slate-400 truncate">{c.email}</p>}
                     </div>
                   )}
                   {c.address && (
@@ -2968,14 +3019,23 @@ export default function CRMPage() {
                     </button>
                   )}
                   <button
-                    onClick={() => { void openClientDetail(c); setActiveTab('PREFACTURA'); close(); }}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveTab('PREFACTURA');
+                      void openClientDetail(c);
+                    }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl font-black text-xs uppercase transition-colors border"
                     style={{ backgroundColor: 'var(--surf2, #fef3c7)', color: '#b45309', borderColor: '#fde68a' }}
                   >
                     <FileText size={13}/> Prefacturar
                   </button>
                   <button
-                    onClick={() => { void openClientDetail(c); close(); }}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openClientDetail(c);
+                    }}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 text-white font-black text-xs uppercase hover:bg-indigo-700 transition-colors shadow-sm"
                   >
                     <ExternalLink size={13}/> Ver Detalle

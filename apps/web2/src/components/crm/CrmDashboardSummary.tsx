@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -108,6 +108,12 @@ export default function CrmDashboardSummary({
   onClientListSortChange,
   extraControls,
 }: Props) {
+  const chartMountId = useId().replace(/:/g, '');
+  const [chartMounted, setChartMounted] = useState(false);
+  useEffect(() => {
+    setChartMounted(true);
+  }, []);
+
   const burn = pct(totalExecuted, totalSold);
   const planVsSla = pct(totalPlanned, totalSold);
   const execVsPlan = pct(totalExecuted, totalPlanned);
@@ -287,30 +293,40 @@ export default function CrmDashboardSummary({
             <TrendingUp size={11} className="text-indigo-500" />
             {trendTitle}
           </p>
-          {!hasChartData ? (
+          {calculatingMetrics && !hasChartData ? (
+            <div className="flex items-center justify-center h-[168px] gap-2 text-xs font-semibold text-slate-400">
+              <Loader2 size={16} className="animate-spin text-indigo-500" aria-hidden />
+              Cargando gráfico…
+            </div>
+          ) : !hasChartData ? (
             <div className="flex items-center justify-center h-[168px] text-xs font-semibold text-slate-400">
               Sin horas en el rango del gráfico
             </div>
+          ) : !chartMounted ? (
+            <div className="flex items-center justify-center h-[168px] gap-2 text-xs font-semibold text-slate-400">
+              <Loader2 size={16} className="animate-spin text-indigo-500" aria-hidden />
+              Preparando gráfico…
+            </div>
           ) : (
-            <div className="relative h-[168px] w-full">
+            <div className="relative h-[168px] w-full min-w-0">
               {isStale && (
                 <div className="absolute top-1 right-1 z-10 flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50/90 px-2 py-0.5 shadow-sm dark:border-amber-700/50 dark:bg-amber-900/40">
                   <Loader2 size={9} className="animate-spin text-amber-600" />
                   <span className="text-[8px] font-bold uppercase text-amber-700 dark:text-amber-300">actualizando…</span>
                 </div>
               )}
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="crmAreaSla" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={`crmAreaSla-${chartMountId}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.38} />
                       <stop offset="100%" stopColor="#4f46e5" stopOpacity={0.04} />
                     </linearGradient>
-                    <linearGradient id="crmAreaPlan" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={`crmAreaPlan-${chartMountId}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#64748b" stopOpacity={0.32} />
                       <stop offset="100%" stopColor="#64748b" stopOpacity={0.03} />
                     </linearGradient>
-                    <linearGradient id="crmAreaReal" x1="0" y1="0" x2="0" y2="1">
+                    <linearGradient id={`crmAreaReal-${chartMountId}`} x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#059669" stopOpacity={0.42} />
                       <stop offset="100%" stopColor="#059669" stopOpacity={0.05} />
                     </linearGradient>
@@ -325,9 +341,9 @@ export default function CrmDashboardSummary({
                   <YAxis tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} width={44} />
                   <Tooltip content={<ChartTooltip />} />
                   <Legend wrapperStyle={{ fontSize: 9, fontWeight: 700, paddingTop: 0 }} iconType="circle" iconSize={7} />
-                  <Area type="monotone" dataKey="sla" name="SLA vendidas" stroke="#4f46e5" fill="url(#crmAreaSla)" strokeWidth={2} dot={showDots ? { r: 3, fill: '#4f46e5', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
-                  <Area type="monotone" dataKey="planificado" name="Planificadas" stroke="#64748b" fill="url(#crmAreaPlan)" strokeWidth={1.8} strokeDasharray="5 3" dot={showDots ? { r: 3, fill: '#64748b', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
-                  <Area type="monotone" dataKey="ejecutado" name="Realizadas" stroke="#059669" fill="url(#crmAreaReal)" strokeWidth={2} dot={showDots ? { r: 3, fill: '#059669', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="sla" name="SLA vendidas" stroke="#4f46e5" fill={`url(#crmAreaSla-${chartMountId})`} strokeWidth={2} dot={showDots ? { r: 3, fill: '#4f46e5', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="planificado" name="Planificadas" stroke="#64748b" fill={`url(#crmAreaPlan-${chartMountId})`} strokeWidth={1.8} strokeDasharray="5 3" dot={showDots ? { r: 3, fill: '#64748b', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="ejecutado" name="Realizadas" stroke="#059669" fill={`url(#crmAreaReal-${chartMountId})`} strokeWidth={2} dot={showDots ? { r: 3, fill: '#059669', strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
