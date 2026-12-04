@@ -15,7 +15,12 @@ import type {
   ValidacionMarcaRonda,
 } from './rondasTypes';
 
-export const RADIO_PUNTO_DEFAULT_M = 80;
+/** Radio GPS a pie (marcación geocerca). */
+export const RADIO_GPS_PIE_M = 2;
+/** Radio GPS moto/auto. */
+export const RADIO_GPS_VEHICULO_M = 10;
+/** Default al crear punto: a pie. */
+export const RADIO_PUNTO_DEFAULT_M = RADIO_GPS_PIE_M;
 export const QR_RONDA_PREFIX = 'COSP-RONDA';
 /** Velocidad a pie para estimar tramos GPS → minutos. */
 export const VELOCIDAD_CAMINATA_KMH = 4;
@@ -66,6 +71,12 @@ export function normalizarMedioDesplazamiento(raw: unknown): MedioDesplazamiento
 export function etiquetaMedioRonda(medio: MedioDesplazamientoRonda | null | undefined): string {
   const id = normalizarMedioDesplazamiento(medio);
   return MEDIOS_RONDA.find((m) => m.id === id)?.label || 'A pie';
+}
+
+/** Radio de geocerca GPS según medio de la ronda (no el radioM histórico de 80 m). */
+export function radioGpsPorMedio(medio: MedioDesplazamientoRonda | null | undefined): number {
+  const id = normalizarMedioDesplazamiento(medio);
+  return id === 'PIE' ? RADIO_GPS_PIE_M : RADIO_GPS_VEHICULO_M;
 }
 
 export function nuevoIdPunto(): string {
@@ -252,17 +263,24 @@ export function distanciaMetros(
 export function puntoEnRadio(
   punto: Pick<PuntoRonda, 'lat' | 'lng' | 'radioM'>,
   coords: { lat: number; lng: number } | null | undefined,
+  opts?: { radioM?: number },
 ): { ok: boolean; distanciaM: number | null } {
   const lat = Number(punto.lat);
   const lng = Number(punto.lng);
+  // Sin coords del punto no se puede validar GPS (antes devolvía ok=true y marcaba todos).
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
-    return { ok: true, distanciaM: null };
+    return { ok: false, distanciaM: null };
   }
   if (!coords || !Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) {
     return { ok: false, distanciaM: null };
   }
   const distanciaM = distanciaMetros(coords.lat, coords.lng, lat, lng);
-  const radio = Number(punto.radioM) > 0 ? Number(punto.radioM) : RADIO_PUNTO_DEFAULT_M;
+  const radio =
+    opts?.radioM != null && Number(opts.radioM) > 0
+      ? Number(opts.radioM)
+      : Number(punto.radioM) > 0
+        ? Number(punto.radioM)
+        : RADIO_PUNTO_DEFAULT_M;
   return { ok: distanciaM <= radio, distanciaM: Math.round(distanciaM) };
 }
 
@@ -1011,6 +1029,8 @@ export function validarMarcaPunto(input: {
   objectiveId: string;
   qrPayload?: string | null;
   coords?: { lat: number; lng: number } | null;
+  /** Override: radio GPS por medio de la ronda (PIE 2 m / MOTO-AUTO 10 m). */
+  radioM?: number | null;
 }): ResultadoValidacionMarca {
   const punto = input.punto;
   const modo = punto.modo || 'qr_o_gps';
@@ -1027,9 +1047,12 @@ export function validarMarcaPunto(input: {
     );
   }
 
-  const geo = puntoEnRadio(punto, input.coords);
+  const radioOverride =
+    input.radioM != null && Number(input.radioM) > 0 ? Number(input.radioM) : undefined;
+  const geo = puntoEnRadio(punto, input.coords, radioOverride != null ? { radioM: radioOverride } : undefined);
   const gpsOk = !!input.coords && geo.ok === true;
   const distanciaM = geo.distanciaM;
+  const radioMsg = radioOverride ?? (punto.radioM || RADIO_PUNTO_DEFAULT_M);
 
   if (modo === 'qr') {
     if (qrOk) return { ok: true, validacion: 'OK', distanciaM, qrOk, gpsOk };
@@ -1059,7 +1082,7 @@ export function validarMarcaPunto(input: {
         ok: false,
         validacion: 'FUERA_RADIO',
         distanciaM,
-        mensaje: `Estás a más de ${punto.radioM || RADIO_PUNTO_DEFAULT_M} m del punto${distanciaM != null ? ` (${distanciaM} m)` : ''}`,
+        mensaje: `Estás a más de ${radioMsg} m del punto${distanciaM != null ? ` (${distanciaM} m)` : ''}`,
         qrOk,
         gpsOk: false,
       };

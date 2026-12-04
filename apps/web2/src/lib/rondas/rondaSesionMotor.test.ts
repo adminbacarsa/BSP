@@ -153,6 +153,7 @@ test('salir del radio reinicia dwell', () => {
 test('QR marca punto solo-QR y completa con GPS previos', () => {
   const now = 1_700_000_000_000;
   let s = sesionBase(now);
+  // Cascada: solo p1 (GPS) → QR p2 → GPS p3. No se salta el QR.
   const gps = aplicarTickGps({
     sesion: s,
     ronda: ronda(),
@@ -162,18 +163,8 @@ test('QR marca punto solo-QR y completa con GPS previos', () => {
     dwellMs: 0,
   });
   s = gps.sesion;
-  const gps3 = aplicarTickGps({
-    sesion: s,
-    ronda: ronda(),
-    coords: { lat: -34.602, lng: -58.402 },
-    nowMs: now + DWELL_GPS_MS + 1_000,
-    canal: 'WA',
-    dwellMs: 0,
-  });
-  s = gps3.sesion;
   assert.ok(s.puntosHechos.includes('p1'));
-  assert.ok(s.puntosHechos.includes('p3'));
-  assert.equal(s.estado, 'ACTIVA');
+  assert.equal(s.puntosHechos.includes('p3'), false);
 
   const qr = payloadQrPunto({
     empresaId: 'bacarsa',
@@ -185,12 +176,79 @@ test('QR marca punto solo-QR y completa con GPS previos', () => {
     sesion: s,
     ronda: ronda(),
     qrPayload: qr,
-    nowMs: now + DWELL_GPS_MS + 2_000,
+    nowMs: now + DWELL_GPS_MS + 1_000,
     canal: 'WA',
   });
   assert.equal(res.ok, true);
   assert.equal(res.marca?.puntoId, 'p2');
-  assert.equal(res.sesion.estado, 'COMPLETA');
+  s = res.sesion;
+
+  const gps3 = aplicarTickGps({
+    sesion: s,
+    ronda: ronda(),
+    coords: { lat: -34.602, lng: -58.402 },
+    nowMs: now + DWELL_GPS_MS + 2_000,
+    canal: 'WA',
+    dwellMs: 0,
+  });
+  assert.ok(gps3.sesion.puntosHechos.includes('p3'));
+  assert.equal(gps3.sesion.estado, 'COMPLETA');
+});
+
+test('cascada GPS: un solo punto por tick aunque estén cerca', () => {
+  const now = 1_700_000_000_000;
+  const r: ObjetivoRonda = {
+    ...ronda(),
+    medioDesplazamiento: 'PIE',
+    puntos: [
+      {
+        id: 'a',
+        nombre: 'A',
+        orden: 1,
+        activo: true,
+        modo: 'gps',
+        lat: -34.6,
+        lng: -58.4,
+        radioM: 80,
+        qrToken: 'A1',
+      },
+      {
+        id: 'b',
+        nombre: 'B',
+        orden: 2,
+        activo: true,
+        modo: 'gps',
+        lat: -34.60001,
+        lng: -58.40001,
+        radioM: 80,
+        qrToken: 'B1',
+      },
+      {
+        id: 'c',
+        nombre: 'C',
+        orden: 3,
+        activo: true,
+        modo: 'gps',
+        lat: -34.60002,
+        lng: -58.40002,
+        radioM: 80,
+        qrToken: 'C1',
+      },
+    ],
+  };
+  const s0 = sesionBase(now);
+  // Exacto en A: con radio 80 marcaría los 3; cascada + 2 m solo A.
+  const t = aplicarTickGps({
+    sesion: s0,
+    ronda: r,
+    coords: { lat: -34.6, lng: -58.4 },
+    nowMs: now + 1_000,
+    canal: 'APP',
+    dwellMs: 0,
+  });
+  assert.equal(t.nuevasMarcas.length, 1);
+  assert.equal(t.nuevasMarcas[0].puntoId, 'a');
+  assert.deepEqual(t.sesion.puntosHechos, ['a']);
 });
 
 test('sesión vencida no acepta ticks', () => {

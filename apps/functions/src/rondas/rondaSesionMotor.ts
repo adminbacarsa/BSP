@@ -5,6 +5,7 @@
 import {
   puntoEnRadio,
   puntosActivos,
+  radioGpsPorMedio,
   validarMarcaPunto,
 } from './rondasLogic';
 import type {
@@ -144,43 +145,44 @@ export function aplicarTickGps(input: {
   const dwell = sesion.dwellByPunto || {};
   sesion.dwellByPunto = dwell;
 
-  for (const punto of puntosActivos(input.ronda)) {
-    if (hechos.has(punto.id)) {
+  // Cascada: solo el próximo punto pendiente (orden). Evita marcar 3 a la vez con radio grande.
+  const activos = puntosActivos(input.ronda);
+  const siguiente = activos.find((p) => !hechos.has(p.id)) || null;
+  for (const punto of activos) {
+    if (!siguiente || punto.id !== siguiente.id) {
       delete dwell[punto.id];
-      continue;
     }
-    if (!modoAceptaGpsSolo(punto.modo)) {
-      delete dwell[punto.id];
-      continue;
-    }
-    const geo = puntoEnRadio(punto, { lat, lng });
-    if (!geo.ok) {
-      delete dwell[punto.id];
-      continue;
-    }
-    if (dwell[punto.id] == null) {
-      dwell[punto.id] = input.nowMs;
-    }
-    if (input.nowMs - dwell[punto.id] < dwellMs) continue;
+  }
 
-    const validacion: ValidacionMarcaRonda =
-      punto.modo === 'gps' ? 'OK' : 'SOLO_GPS';
-    const marca: MarcaSesionRonda = {
-      puntoId: punto.id,
-      puntoNombre: punto.nombre,
-      atMs: input.nowMs,
-      canal: input.canal,
-      validacion,
-      lat,
-      lng,
-      distanciaM: geo.distanciaM,
-      origen: 'GPS_GEOCERCA',
-    };
-    nuevasMarcas.push(marca);
-    sesion.marcas.push(marca);
-    sesion.puntosHechos.push(punto.id);
-    hechos.add(punto.id);
-    delete dwell[punto.id];
+  if (siguiente && modoAceptaGpsSolo(siguiente.modo)) {
+    const radioM = radioGpsPorMedio(input.ronda.medioDesplazamiento);
+    const geo = puntoEnRadio(siguiente, { lat, lng }, { radioM });
+    if (!geo.ok) {
+      delete dwell[siguiente.id];
+    } else {
+      if (dwell[siguiente.id] == null) {
+        dwell[siguiente.id] = input.nowMs;
+      }
+      if (input.nowMs - dwell[siguiente.id] >= dwellMs) {
+        const validacion: ValidacionMarcaRonda =
+          siguiente.modo === 'gps' ? 'OK' : 'SOLO_GPS';
+        const marca: MarcaSesionRonda = {
+          puntoId: siguiente.id,
+          puntoNombre: siguiente.nombre,
+          atMs: input.nowMs,
+          canal: input.canal,
+          validacion,
+          lat,
+          lng,
+          distanciaM: geo.distanciaM,
+          origen: 'GPS_GEOCERCA',
+        };
+        nuevasMarcas.push(marca);
+        sesion.marcas.push(marca);
+        sesion.puntosHechos.push(siguiente.id);
+        delete dwell[siguiente.id];
+      }
+    }
   }
 
   marcarCompletaSiCorresponde(sesion, input.ronda);
@@ -230,6 +232,7 @@ export function aplicarQrSesion(input: {
   }
 
   const activos = puntosActivos(input.ronda);
+  const radioM = radioGpsPorMedio(input.ronda.medioDesplazamiento);
   const match = activos.find((p) => {
     const res = validarMarcaPunto({
       punto: p,
@@ -239,6 +242,7 @@ export function aplicarQrSesion(input: {
       coords: input.coords ?? (sesion.lastLat != null && sesion.lastLng != null
         ? { lat: sesion.lastLat, lng: sesion.lastLng }
         : null),
+      radioM,
     });
     return res.qrOk;
   });
@@ -275,6 +279,7 @@ export function aplicarQrSesion(input: {
     objectiveId: sesion.objectiveId,
     qrPayload: input.qrPayload,
     coords,
+    radioM,
   });
 
   if (!res.ok) {

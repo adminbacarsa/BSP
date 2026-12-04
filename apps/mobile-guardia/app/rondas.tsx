@@ -15,6 +15,8 @@ import { heroShift } from '../src/lib/shifts';
 import { getPortalCallables } from '../src/lib/portal';
 import { mapPortalCallableError } from '../src/lib/mapPortalCallableError';
 import {
+  distanciaAlPuntoApp,
+  formatearDistanciaApp,
   puntosActivosApp,
   turnoPresenteParaRonda,
   type ObjetivoRondaApp,
@@ -149,6 +151,7 @@ function RondasScreenContent() {
   const [rondaNombreSesion, setRondaNombreSesion] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const watchRef = useRef<{ remove: () => void } | null>(null);
   const lastTickRef = useRef(0);
@@ -177,6 +180,10 @@ function RondasScreenContent() {
 
   const activos = useMemo(() => puntosActivosApp(ronda), [ronda]);
   const hechosSet = useMemo(() => new Set(puntosHechos), [puntosHechos]);
+  const siguientePunto = useMemo(
+    () => activos.find((p) => !hechosSet.has(p.id)) || null,
+    [activos, hechosSet],
+  );
   const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
   const presenteEnObjetivo = isPreviewMode || turnoPresenteParaRonda(shift);
   const hayCircuitos = rondas.length > 0;
@@ -230,6 +237,7 @@ function RondasScreenContent() {
         // expo-location solo al iniciar GPS (import estático puede tumbar /rondas en web).
         const { watchCoordsRonda } = await import('../src/lib/rondaLocation');
         watchRef.current = await watchCoordsRonda((lat, lng) => {
+          setCoords({ lat, lng });
           if (sesionIdRef.current !== sid) return;
           void enviarTick(lat, lng, sid);
         });
@@ -573,20 +581,34 @@ function RondasScreenContent() {
                 ) : (
                   activos.map((p) => {
                     const ok = hechosSet.has(p.id);
+                    const esSiguiente = !ok && siguientePunto?.id === p.id;
+                    const pendiente = !ok && !esSiguiente;
+                    const distM = esSiguiente ? distanciaAlPuntoApp(p, coords) : null;
+                    const borderColor = ok
+                      ? palette.success
+                      : esSiguiente
+                        ? palette.primary
+                        : palette.outline;
+                    const bg = ok
+                      ? palette.mode === 'darkOps'
+                        ? '#14532d22'
+                        : '#f0fdf4'
+                      : esSiguiente
+                        ? palette.mode === 'darkOps'
+                          ? '#1e3a5f44'
+                          : '#eef2ff'
+                        : palette.mode === 'darkOps'
+                          ? palette.card
+                          : '#f8fafc';
                     return (
                       <View
                         key={p.id}
                         style={[
                           styles.puntoRow,
                           {
-                            borderColor: ok ? palette.success : palette.outline,
-                            backgroundColor: ok
-                              ? palette.mode === 'darkOps'
-                                ? '#14532d22'
-                                : '#f0fdf4'
-                              : palette.mode === 'darkOps'
-                                ? palette.card
-                                : '#f8fafc',
+                            borderColor,
+                            backgroundColor: bg,
+                            opacity: pendiente ? 0.55 : 1,
                           },
                         ]}
                       >
@@ -600,15 +622,37 @@ function RondasScreenContent() {
                           <Text style={{ color: palette.onSurfaceMuted, fontSize: 12 }}>
                             {String(p.modo).replace(/_/g, ' · ')}
                             {ok ? ' · hecho' : ''}
+                            {esSiguiente ? ' · siguiente' : ''}
+                            {pendiente ? ' · en cola' : ''}
                           </Text>
+                          {esSiguiente ? (
+                            <Text
+                              style={{
+                                color: palette.primary,
+                                fontSize: 13,
+                                fontWeight: '700',
+                                marginTop: 2,
+                              }}
+                            >
+                              {coords
+                                ? `A ${formatearDistanciaApp(distM)} de vos`
+                                : trackActivo
+                                  ? 'Buscando GPS…'
+                                  : 'Iniciá la ronda para ver distancia'}
+                            </Text>
+                          ) : null}
                         </View>
                         <Text
                           style={{
                             fontWeight: '800',
-                            color: ok ? palette.success : palette.onSurfaceMuted,
+                            color: ok
+                              ? palette.success
+                              : esSiguiente
+                                ? palette.primary
+                                : palette.onSurfaceMuted,
                           }}
                         >
-                          {ok ? 'OK' : '—'}
+                          {ok ? 'OK' : esSiguiente ? formatearDistanciaApp(distM) : '—'}
                         </Text>
                       </View>
                     );

@@ -21,7 +21,7 @@ export function cleanPuntosRonda(raw: unknown): ObjetivoRonda['puntos'] {
       modo: (p.modo as ObjetivoRonda['puntos'][0]['modo']) || 'qr_o_gps',
       lat: p.lat == null || !Number.isFinite(Number(p.lat)) ? null : Number(p.lat),
       lng: p.lng == null || !Number.isFinite(Number(p.lng)) ? null : Number(p.lng),
-      radioM: Number(p.radioM) > 0 ? Number(p.radioM) : 80,
+      radioM: Number(p.radioM) > 0 ? Number(p.radioM) : 2,
       qrToken: String(p.qrToken || '').trim(),
     };
   });
