@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, MapPin, Navigation, RefreshCw, User } from 'lucide-react';
 import RondaCircuitoStepper from '@/components/admin/rondas/RondaCircuitoStepper';
 import {
+  clasificarAgendaRonda,
   etiquetaDiasRonda,
   etiquetaMedioRonda,
   etiquetaEstadoCumplimiento,
@@ -44,8 +45,10 @@ function fmtHora(ms: number | null): string {
 function tonoTablero(
   estado: ReturnType<typeof resumenCumplimientoRonda>['estado'],
   demora: boolean,
+  porIniciar = false,
 ): keyof typeof TONO_CARD {
   if (demora) return 'rose';
+  if (porIniciar) return 'amber';
   const t = tonoEstadoCumplimiento(estado);
   if (t === 'indigo') return 'amber';
   return t;
@@ -149,6 +152,7 @@ export default function RondasTablero({
       for (const r of row.rondasObj) {
         const res = resumenCumplimientoRonda({ ronda: r, marcas, nowMs });
         const demora = evaluarDemoraRonda({ ronda: r, marcas, nowMs });
+        const agenda = clasificarAgendaRonda({ ronda: r, marcas, nowMs });
         const rid = String(r.id || '');
         const ultimaSesion = sesionesHistorial
           .filter((s) => s.rondaId === rid)
@@ -160,7 +164,12 @@ export default function RondasTablero({
         if (demora || res.estado === 'ATRASADA' || res.estado === 'INCOMPLETA' || incompletaReciente) {
           atencion++;
         } else if (res.estado === 'AL_DIA') alDia++;
-        else if (res.estado === 'PENDIENTE' || res.estado === 'EN_CURSO' || res.estado === 'SIN_PUNTOS') {
+        else if (
+          agenda.porIniciar
+          || res.estado === 'PENDIENTE'
+          || res.estado === 'EN_CURSO'
+          || res.estado === 'SIN_PUNTOS'
+        ) {
           pendientes++;
         }
       }
@@ -245,6 +254,7 @@ export default function RondasTablero({
                   const res = resumenCumplimientoRonda({ ronda, marcas, nowMs });
                   const tiempos = resumenTiemposRonda(ronda);
                   const demora = evaluarDemoraRonda({ ronda, marcas, nowMs });
+                  const agenda = clasificarAgendaRonda({ ronda, marcas, nowMs });
                   const activos = puntosActivos(ronda);
                   const marcasObj = marcas.filter((m) => m.objectiveId === ronda.objectiveId);
                   const abierta = !!abiertas[rid];
@@ -267,9 +277,21 @@ export default function RondasTablero({
                     && !!ultimaCerrada
                     && esSesionIncompleta(String(ultimaCerrada.estado));
 
-                  let tono = tonoTablero(res.estado, !!demora);
-                  let etiqueta = demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado);
-                  if (incompletaReciente && !demora && res.estado !== 'AL_DIA' && res.estado !== 'ATRASADA') {
+                  let tono = tonoTablero(res.estado, !!demora, agenda.porIniciar);
+                  let etiqueta = demora
+                    ? 'Demora'
+                    : agenda.porIniciar
+                      ? 'Por iniciar'
+                      : etiquetaEstadoCumplimiento(res.estado);
+                  // Vuelta actual OK (completa o en curso con puntos) → no pisar con incompleta vieja.
+                  if (
+                    incompletaReciente
+                    && !demora
+                    && !agenda.porIniciar
+                    && res.estado !== 'AL_DIA'
+                    && res.estado !== 'ATRASADA'
+                    && res.estado !== 'EN_CURSO'
+                  ) {
                     tono = 'rose';
                     etiqueta = 'Incompleta';
                   }
@@ -369,6 +391,7 @@ export default function RondasTablero({
                               ronda={ronda}
                               marcas={marcasObj}
                               nowMs={nowMs}
+                              sesionStartedAtMs={quienes[0]?.startedAtMs ?? null}
                             />
                           ) : (
                             <p className="text-[11px] text-slate-400 mt-3">Sin puntos activos.</p>

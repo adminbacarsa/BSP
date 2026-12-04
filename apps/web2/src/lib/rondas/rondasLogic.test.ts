@@ -23,8 +23,10 @@ import {
   puntosActivos,
   contarVueltasEsperadas,
   contarVueltasNoRealizadas,
+  clasificarAgendaRonda,
   evaluarDemoraRonda,
   proximaVueltaMs,
+  rangoMarcasCircuitoVivo,
   resumenCumplimientoRonda,
   resumenRepeticionesRonda,
   resumenTiemposRonda,
@@ -153,19 +155,23 @@ test('radioEfectivoPunto prioriza radioM del punto', () => {
 
 test('cumplimiento: pendiente sin marcas, en curso parcial, al día completo', () => {
   const ronda = rondaBase();
-  // 00:30 AR (UTC-3) → dentro de la 1ª ventana de 120 min desde 00:00
+  // 00:03 AR → dentro de gracia ±5 min del horario 00:00 → pendiente (por iniciar)
+  const enGracia = Date.UTC(2026, 11, 1, 3, 3, 0);
+  const vacioGracia = resumenCumplimientoRonda({ ronda, marcas: [], nowMs: enGracia });
+  assert.equal(vacioGracia.estado, 'PENDIENTE');
+  assert.equal(vacioGracia.puntosActivos, 2);
+  assert.equal(vacioGracia.puntosHechos, 0);
+
+  // 00:30 AR sin marcas → atrasada (gracia vencida)
   const now = Date.UTC(2026, 11, 1, 3, 30, 0);
+  const vacioTarde = resumenCumplimientoRonda({ ronda, marcas: [], nowMs: now });
+  assert.equal(vacioTarde.estado, 'ATRASADA');
 
-  const vacio = resumenCumplimientoRonda({ ronda, marcas: [], nowMs: now });
-  assert.equal(vacio.estado, 'PENDIENTE');
-  assert.equal(vacio.puntosActivos, 2);
-  assert.equal(vacio.puntosHechos, 0);
-
-  // 09:00 AR sin marcas y frecuencia 60 desde 00:00 → atrasada
+  // 09:10 AR sin marcas y frecuencia 60 → atrasada (gracia del slot 09:00 vencida)
   const atrasada = resumenCumplimientoRonda({
     ronda: { ...ronda, frecuenciaMinutos: 60, horaInicio: '00:00' },
     marcas: [],
-    nowMs: Date.UTC(2026, 11, 1, 12, 0, 0),
+    nowMs: Date.UTC(2026, 11, 1, 12, 10, 0),
   });
   assert.equal(atrasada.estado, 'ATRASADA');
 
@@ -299,22 +305,79 @@ test('resumenTiemposRonda suma permanencias y tramos manuales', () => {
   assert.equal(umbralAlertaTramoMin(ronda, 'p1'), 15);
 });
 
-test('demora sin marcas cuenta vueltas esperadas, no minutos desde 00:00', () => {
+test('demora sin marcas: solo el horario vigente (no acumula 12 huecos)', () => {
   const ronda = {
     ...rondaBase(),
     frecuenciaMinutos: 60,
     horaInicio: '00:00',
   };
-  // 12:00 AR = 15:00 UTC → 12 slots cerrados desde 00:00
-  const now = Date.UTC(2026, 11, 1, 15, 0, 0);
+  // 12:10 AR = 15:10 UTC → slot 12:00 abierto vacío, gracia ±5 min ya vencida
+  const now = Date.UTC(2026, 11, 1, 15, 10, 0);
   assert.equal(contarVueltasEsperadas(ronda, now), 12);
   assert.equal(contarVueltasNoRealizadas(ronda, [], now), 12);
   const demora = evaluarDemoraRonda({ ronda, marcas: [], nowMs: now });
   assert.ok(demora);
   assert.equal(demora?.tipo, 'VUELTA');
-  assert.match(String(demora?.mensaje), /12 rondas no realizadas/);
-  assert.doesNotMatch(String(demora?.mensaje), /hace \d+ min/);
-  assert.equal(demora?.demoraMin, 12 * 60);
+  assert.match(String(demora?.mensaje), /12:00|no realizada/i);
+  assert.doesNotMatch(String(demora?.mensaje), /12 rondas no realizadas/);
+});
+
+test('agenda: vuelta hecha en slot actual → sin demora aunque haya huecos viejos', () => {
+  const ronda = {
+    ...rondaBase(),
+    frecuenciaMinutos: 60,
+    horaInicio: '08:00',
+  };
+  // 16:10 AR = 19:10 UTC · slot 16:00–17:00 completa; huecos previos no pintan DEMORA
+  const now = Date.UTC(2026, 11, 1, 19, 10, 0);
+  const marcas = [
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p1', createdAtMs: Date.UTC(2026, 11, 1, 19, 2, 0) },
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p2', createdAtMs: Date.UTC(2026, 11, 1, 19, 3, 0) },
+  ];
+  assert.equal(evaluarDemoraRonda({ ronda, marcas, nowMs: now }), null);
+  const res = resumenCumplimientoRonda({ ronda, marcas, nowMs: now });
+  assert.equal(res.estado, 'AL_DIA');
+  assert.ok((res.vueltasNoRealizadas ?? 0) > 0);
+});
+
+test('agenda: ±5 min del horario → por iniciar, sin demora', () => {
+  const ronda = {
+    ...rondaBase(),
+    frecuenciaMinutos: 60,
+    horaInicio: '08:00',
+  };
+  // 07:58 AR = 10:58 UTC · 2 min antes de la primera
+  const beforeFirst = Date.UTC(2026, 11, 1, 10, 58, 0);
+  const agenda = clasificarAgendaRonda({ ronda, marcas: [], nowMs: beforeFirst });
+  assert.equal(agenda.porIniciar, true);
+  assert.equal(agenda.demora, null);
+  assert.equal(evaluarDemoraRonda({ ronda, marcas: [], nowMs: beforeFirst }), null);
+
+  // Slot 16:00 completa · 16:58 AR → por iniciar la de 17:00
+  const nearNext = Date.UTC(2026, 11, 1, 19, 58, 0);
+  const marcasOk = [
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p1', createdAtMs: Date.UTC(2026, 11, 1, 19, 2, 0) },
+    { objectiveId: 'obj-1', rondaId: 'r1', puntoRondaId: 'p2', createdAtMs: Date.UTC(2026, 11, 1, 19, 3, 0) },
+  ];
+  const agendaProx = clasificarAgendaRonda({ ronda, marcas: marcasOk, nowMs: nearNext });
+  assert.equal(agendaProx.porIniciar, true);
+  assert.equal(agendaProx.demora, null);
+});
+
+test('stepper vivo: sesión ACTIVA no arrastra marcas de la vuelta anterior', () => {
+  const ronda = {
+    ...rondaBase(),
+    frecuenciaMinutos: 60,
+    horaInicio: '08:00',
+  };
+  const sesionStart = Date.UTC(2026, 11, 1, 19, 1, 0); // 16:01 AR
+  const now = Date.UTC(2026, 11, 1, 19, 5, 0);
+  const { desdeMs } = rangoMarcasCircuitoVivo({
+    ronda,
+    nowMs: now,
+    sesionStartedAtMs: sesionStart,
+  });
+  assert.equal(desdeMs, sesionStart);
 });
 
 test('repeticiones desde horaInicio 08:00 cada 60 min', () => {

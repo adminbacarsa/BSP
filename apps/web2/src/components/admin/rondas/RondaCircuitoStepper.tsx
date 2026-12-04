@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Check, MapPin } from 'lucide-react';
 import {
   puntosActivos,
+  rangoMarcasCircuitoVivo,
   resumenTiemposRonda,
   umbralAlertaTramoMin,
 } from '@/lib/rondas/rondasLogic';
@@ -16,21 +17,23 @@ export default function RondaCircuitoStepper({
   ronda,
   marcas,
   nowMs,
+  /** Si hay sesión ACTIVA, el circuito refleja esa vuelta (no marcas de la anterior). */
+  sesionStartedAtMs = null,
 }: {
   ronda: ObjetivoRonda;
   marcas: readonly MarcaRondaLite[];
   nowMs: number;
+  sesionStartedAtMs?: number | null;
 }) {
   const activos = useMemo(() => puntosActivos(ronda), [ronda]);
   const tiempos = useMemo(() => resumenTiemposRonda(ronda), [ronda]);
 
   const { hechos, ultimaPorPunto, primerPendienteId, demoraEn } = useMemo(() => {
-    const freqMin = ronda.frecuenciaMinutos;
-    const ventanaMs =
-      freqMin != null && Number(freqMin) > 0
-        ? Number(freqMin) * 60_000
-        : tiempos.umbralAlertaVueltaMinutos * 60_000;
-    const desdeMs = nowMs - Math.max(ventanaMs, 60_000);
+    const { desdeMs, hastaMs } = rangoMarcasCircuitoVivo({
+      ronda,
+      nowMs,
+      sesionStartedAtMs,
+    });
 
     const hechosSet = new Set<string>();
     const ultima = new Map<string, number>();
@@ -39,7 +42,7 @@ export default function RondaCircuitoStepper({
       if (m.rondaId && ronda.id && m.rondaId !== ronda.id) continue;
       const pid = String(m.puntoRondaId || '').trim();
       if (!pid) continue;
-      if (m.createdAtMs < desdeMs) continue;
+      if (m.createdAtMs < desdeMs || m.createdAtMs >= hastaMs) continue;
       if (!activos.some((p) => p.id === pid)) continue;
       hechosSet.add(pid);
       const prev = ultima.get(pid) || 0;
@@ -64,8 +67,6 @@ export default function RondaCircuitoStepper({
         if (prevAt != null && umbral != null && nowMs - prevAt > umbral * 60_000) {
           demora = pendiente;
         }
-      } else if (idx === 0 && hechosSet.size === 0) {
-        // sin marcas: demora de inicio si pasó umbral desde horaInicio no la resolvemos acá sin turno
       }
     }
 
@@ -75,7 +76,7 @@ export default function RondaCircuitoStepper({
       primerPendienteId: pendiente,
       demoraEn: demora,
     };
-  }, [activos, marcas, nowMs, ronda, tiempos.umbralAlertaVueltaMinutos]);
+  }, [activos, marcas, nowMs, ronda, sesionStartedAtMs]);
 
   if (!activos.length) {
     return (
@@ -92,7 +93,7 @@ export default function RondaCircuitoStepper({
           const demorado = esActual && demoraEn === p.id;
           const tramo = tiempos.tramos.find((t) => t.desdePuntoId === p.id);
 
-          // Verde = hecho a tiempo · Amarillo = siguiente / en ventana · Rojo = demora de tramo
+          // Verde = hecho en esta vuelta · Amarillo = siguiente · Rojo = demora de tramo
           let circleCls =
             'bg-slate-200 text-slate-500 border-slate-300 shadow-sm';
           if (hecho) circleCls = 'bg-emerald-500 text-white border-emerald-500 shadow-md shadow-emerald-500/30';

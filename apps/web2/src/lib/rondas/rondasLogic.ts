@@ -381,8 +381,16 @@ export function resumenCumplimientoRonda(input: {
   const puntosActivosN = activos.length;
   const noRealizadas = reps?.noRealizadas ?? 0;
 
+  // ATRASADA solo si el horario vigente ya pasó la gracia y esta vuelta no se hizo.
+  // Las vueltas viejas “no hechas” se informan en contadores, no pintan demora eterna.
+  const agenda = clasificarAgendaRonda({
+    ronda,
+    marcas: input.marcas,
+    nowMs: input.nowMs,
+  });
+
   let estado: EstadoCumplimientoRonda;
-  if (noRealizadas > 0) {
+  if (agenda.demora && puntosHechos === 0) {
     estado = 'ATRASADA';
   } else if (puntosHechos === 0) {
     estado = 'PENDIENTE';
@@ -539,6 +547,182 @@ export function proximaVueltaMs(
   if (nowMs < inicio) return inicio;
   const n = Math.floor((nowMs - inicio) / freqMs);
   return inicio + (n + 1) * freqMs;
+}
+
+/** Gracia ±5 min alrededor del horario programado («por iniciar»). */
+export const GRACIA_INICIO_RONDA_MS = 5 * 60_000;
+
+export type AlertaDemoraRonda = {
+  tipo: 'TRAMO' | 'VUELTA';
+  puntoDesdeId?: string;
+  puntoDesdeNombre?: string;
+  puntoHastaId?: string;
+  puntoHastaNombre?: string;
+  mensaje: string;
+  umbralMin: number;
+  demoraMin: number;
+};
+
+/**
+ * Ventana de marcas para el stepper en vivo.
+ * Prioridad: sesión ACTIVA → slot de frecuencia actual → rolling por frecuencia/umbral.
+ */
+export function rangoMarcasCircuitoVivo(input: {
+  ronda: ObjetivoRonda;
+  nowMs: number;
+  /** Inicio de sesión ACTIVA (App/WA); si hay, el circuito refleja esa vuelta. */
+  sesionStartedAtMs?: number | null;
+}): { desdeMs: number; hastaMs: number } {
+  const sesionMs = Number(input.sesionStartedAtMs);
+  if (Number.isFinite(sesionMs) && sesionMs > 0) {
+    return { desdeMs: sesionMs, hastaMs: input.nowMs + 1 };
+  }
+  const reps = resumenRepeticionesRonda({
+    ronda: input.ronda,
+    marcas: [],
+    nowMs: input.nowMs,
+  });
+  if (reps.slotActual) {
+    return {
+      desdeMs: reps.slotActual.startMs,
+      hastaMs: Math.min(reps.slotActual.endMs, input.nowMs + 1),
+    };
+  }
+  const tiempos = resumenTiemposRonda(input.ronda);
+  const freqMs = frecuenciaRondaMs(input.ronda);
+  const ventanaMs =
+    freqMs != null && freqMs > 0
+      ? freqMs
+      : tiempos.umbralAlertaVueltaMinutos * 60_000;
+  return {
+    desdeMs: input.nowMs - Math.max(ventanaMs, 60_000),
+    hastaMs: input.nowMs + 1,
+  };
+}
+
+export type AgendaRondaTablero = {
+  /** Horario vigente venció (pasada la gracia) y la vuelta no se hizo / no arrancó. */
+  demora: AlertaDemoraRonda | null;
+  /** Estamos en ±5 min del horario y todavía no hay marcas de esta vuelta. */
+  porIniciar: boolean;
+};
+
+function fmtHoraAgendaAr(ms: number | null | undefined): string | null {
+  if (ms == null) return null;
+  return new Date(ms).toLocaleTimeString('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'America/Argentina/Buenos_Aires',
+  });
+}
+
+/**
+ * Agenda del tablero: DEMORA solo si el horario llegó (+gracia) y no se realizó.
+ * Si la vuelta actual/última esperada está OK → sin demora (aunque haya huecos viejos).
+ */
+export function clasificarAgendaRonda(input: {
+  ronda: ObjetivoRonda | null | undefined;
+  marcas: readonly MarcaRondaLite[];
+  nowMs: number;
+}): AgendaRondaTablero {
+  const ronda = input.ronda;
+  if (!ronda || ronda.activo === false) {
+    return { demora: null, porIniciar: false };
+  }
+  const freqMin =
+    ronda.frecuenciaMinutos != null && Number(ronda.frecuenciaMinutos) > 0
+      ? Number(ronda.frecuenciaMinutos)
+      : null;
+  if (freqMin == null) {
+    return { demora: null, porIniciar: false };
+  }
+
+  const reps = resumenRepeticionesRonda({
+    ronda,
+    marcas: input.marcas,
+    nowMs: input.nowMs,
+  });
+  const inicio = reps.inicioMs;
+  const slot = reps.slotActual;
+  const gracia = GRACIA_INICIO_RONDA_MS;
+
+  const hechosEnRango = (startMs: number, endMs: number): number => {
+    const activos = puntosActivos(ronda);
+    const hechos = new Set<string>();
+    for (const m of marcasEnVentanaSlot(ronda, input.marcas, startMs, endMs)) {
+      const id = String(m.puntoRondaId || '').trim();
+      if (activos.some((p) => p.id === id)) hechos.add(id);
+    }
+    return hechos.size;
+  };
+
+  // Antes de la primera del día.
+  if (inicio != null && input.nowMs < inicio) {
+    const porIniciar = input.nowMs >= inicio - gracia;
+    return { demora: null, porIniciar };
+  }
+
+  if (slot) {
+    const hechos = hechosEnRango(slot.startMs, Math.min(slot.endMs, input.nowMs + 1));
+    const completa = slotCompletoConMarcas(
+      ronda,
+      marcasEnVentanaSlot(ronda, input.marcas, slot.startMs, slot.endMs),
+    );
+    if (completa) {
+      // Vuelta OK: avisar «por iniciar» recién ±5 min de la próxima.
+      const prox = reps.proximaMs;
+      const porIniciarProx =
+        prox != null
+        && input.nowMs >= prox - gracia
+        && input.nowMs <= prox + gracia;
+      return { demora: null, porIniciar: porIniciarProx };
+    }
+    if (hechos > 0) {
+      // En curso: la demora de tramo la resuelve evaluarDemoraRonda.
+      return { demora: null, porIniciar: false };
+    }
+    const enGracia =
+      input.nowMs >= slot.startMs - gracia && input.nowMs <= slot.startMs + gracia;
+    if (enGracia) {
+      return { demora: null, porIniciar: true };
+    }
+    if (input.nowMs > slot.startMs + gracia) {
+      const hora = fmtHoraAgendaAr(slot.startMs) || reps.horaInicio || '';
+      return {
+        porIniciar: false,
+        demora: {
+          tipo: 'VUELTA',
+          mensaje: `Ronda de las ${hora} no realizada (gracia ±5 min vencida)`,
+          umbralMin: freqMin,
+          demoraMin: Math.max(
+            1,
+            Math.floor((input.nowMs - slot.startMs - gracia) / 60_000),
+          ),
+        },
+      };
+    }
+  }
+
+  // Slot cerrado reciente incompleto (acabamos de cruzar el fin del slot).
+  const ultimoCerrado = [...(reps.slots || [])].filter((s) => s.cerrado).pop();
+  if (ultimoCerrado && !ultimoCerrado.completa) {
+    const hora = fmtHoraAgendaAr(ultimoCerrado.startMs) || reps.horaInicio || '';
+    return {
+      porIniciar: false,
+      demora: {
+        tipo: 'VUELTA',
+        mensaje: `Ronda de las ${hora} no realizada`,
+        umbralMin: freqMin,
+        demoraMin: Math.max(
+          1,
+          Math.floor((input.nowMs - ultimoCerrado.endMs) / 60_000),
+        ),
+      },
+    };
+  }
+
+  return { demora: null, porIniciar: false };
 }
 
 function marcasEnVentanaSlot(
@@ -887,19 +1071,8 @@ export function umbralAlertaTramoMin(
   return tramo.minutos + margen;
 }
 
-export type AlertaDemoraRonda = {
-  tipo: 'TRAMO' | 'VUELTA';
-  puntoDesdeId?: string;
-  puntoDesdeNombre?: string;
-  puntoHastaId?: string;
-  puntoHastaNombre?: string;
-  mensaje: string;
-  umbralMin: number;
-  demoraMin: number;
-};
-
 /**
- * Detecta demora entre puntos (tramo) o vuelta incompleta fuera de frecuencia/umbral.
+ * Detecta demora del horario vigente (no acumula huecos viejos) o demora de tramo.
  */
 export function evaluarDemoraRonda(input: {
   ronda: ObjetivoRonda | null | undefined;
@@ -922,31 +1095,14 @@ export function evaluarDemoraRonda(input: {
       ? resumenRepeticionesRonda({ ronda, marcas: input.marcas, nowMs: input.nowMs })
       : null;
 
-  const fmtProx = (ms: number | null | undefined) =>
-    ms
-      ? new Date(ms).toLocaleTimeString('es-AR', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hourCycle: 'h23',
-          timeZone: 'America/Argentina/Buenos_Aires',
-        })
-      : null;
-
-  // Rondas no realizadas (slots cerrados incompletos desde horaInicio).
-  if (reps && reps.noRealizadas > 0) {
-    const umbral = Number(freqMin);
-    const hora = reps.horaInicio || '00:00';
-    const prox = fmtProx(reps.proximaMs);
-    return {
-      tipo: 'VUELTA',
-      mensaje:
-        reps.hechas === 0
-          ? `${reps.noRealizadas} ronda${reps.noRealizadas === 1 ? '' : 's'} no realizada${reps.noRealizadas === 1 ? '' : 's'} (cada ${umbral} min desde ${hora}${prox ? ` · próxima ${prox}` : ''})`
-          : `${reps.hechas}/${reps.esperadas} vueltas · ${reps.noRealizadas} no realizada${reps.noRealizadas === 1 ? '' : 's'} (cada ${umbral} min desde ${hora}${prox ? ` · próxima ${prox}` : ''})`,
-      umbralMin: umbral,
-      demoraMin: reps.noRealizadas * umbral,
-    };
-  }
+  // Agenda: solo el horario vigente (+gracia). Huecos viejos no disparan DEMORA.
+  const agenda = clasificarAgendaRonda({
+    ronda,
+    marcas: input.marcas,
+    nowMs: input.nowMs,
+  });
+  if (agenda.demora) return agenda.demora;
+  if (agenda.porIniciar) return null;
 
   // Con frecuencia: solo el slot actual. Sin frecuencia: ventana amplia para tramos.
   const desdeMs = reps?.slotActual?.startMs
