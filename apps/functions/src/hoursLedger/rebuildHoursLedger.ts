@@ -1,5 +1,6 @@
 import * as admin from 'firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
+import { sumPersonaAjustesHoras } from '@cosp/hours-core';
 import { buildLedgerMonth, personaMonthWorked } from './bundledEngine';
 import { LEDGER_ENGINE_VERSION, ledgerDirtyDocId, hotPeriodKeys, staleEnginePlan } from './ledgerDirtyPlan';
 
@@ -125,6 +126,32 @@ async function loadMonth(empresaId: string, year: number, month: number, opts?: 
       .filter((c) => clientIds.has(String((c as { clientId?: string }).clientId || ''))),
     purchaseOrders: ordersSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
   });
+
+  // Ajustes RRHH del mes calendario → suman a trabajadas del libro (nivel empresa).
+  try {
+    const monthStart = new Date(year, month - 1, 1, 0, 0, 0, 0);
+    const monthEnd = new Date(year, month, 0, 23, 59, 59, 999);
+    const ajustesSnap = await db
+      .collection('ajustes_horas')
+      .where('empresaId', '==', empresaId)
+      .where('fecha', '>=', Timestamp.fromDate(monthStart))
+      .where('fecha', '<=', Timestamp.fromDate(monthEnd))
+      .get();
+    const byEmp = sumPersonaAjustesHoras(
+      ajustesSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Record<string, unknown>)),
+      monthStart,
+      monthEnd,
+    );
+    const adjTotal = Object.values(byEmp).reduce((a, b) => a + (Number(b) || 0), 0);
+    if (adjTotal) {
+      built.totals.worked = (Number(built.totals.worked) || 0) + adjTotal;
+      const empRow = built.monthly.find((m) => m.level === 'empresa');
+      if (empRow) empRow.worked = (Number(empRow.worked) || 0) + adjTotal;
+    }
+  } catch (err) {
+    console.warn('[hoursLedger] ajustes_horas', err);
+  }
+
   return built;
 }
 

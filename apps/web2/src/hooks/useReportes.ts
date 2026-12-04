@@ -37,6 +37,7 @@ import {
     isHoursCoreEnabled,
     huecosPlanificadosCortado,
     solapeHuecosMs,
+    sumPersonaAjustesHoras,
     tramosPlanificadosCortado,
 } from '@cosp/hours-core';
 import {
@@ -2189,25 +2190,83 @@ export const useReportes = (forcedClientId?: string | null) => {
                 });
             }
 
-            // Ajustes de horas manuales — sumar/restar del total teórico (van a cobertura)
-            const ajustesByEmp: Record<string, number> = {};
-            ajustesDocs.forEach(d => {
-                const data = d.data();
-                if (data.tipo !== 'AJUSTE_HORAS') return;
-                const fechaDate = data.fecha?.toDate ? data.fecha.toDate() : null;
+            // Ajustes RRHH (AJUSTE_HORAS + RETENCION_FALTANTE): impactan teóricas y liquidables.
+            const ajustesPayload = ajustesDocs.map((d) => ({ id: d.id, ...d.data() }));
+            const ajustesByEmp = sumPersonaAjustesHoras(ajustesPayload, startDate, endDate);
+            const ajustesDetalleByEmp: Record<string, Array<{ id: string; tipo: string; fecha: Date; horas: number; motivo?: string }>> = {};
+            ajustesDocs.forEach((d) => {
+                const data = d.data() as Record<string, unknown>;
+                const tipo = String(data.tipo || '');
+                if (tipo !== 'AJUSTE_HORAS' && tipo !== 'RETENCION_FALTANTE') return;
+                const fechaDate = data.fecha && typeof (data.fecha as { toDate?: () => Date }).toDate === 'function'
+                    ? (data.fecha as { toDate: () => Date }).toDate()
+                    : null;
                 if (!fechaDate || fechaDate < startDate || fechaDate > endDate) return;
-                ajustesByEmp[data.employeeId] = (ajustesByEmp[data.employeeId] || 0) + (data.horas || 0);
+                const empId = String(data.employeeId || '').trim();
+                if (!empId) return;
+                const horas = tipo === 'RETENCION_FALTANTE'
+                    ? (Number(data.horas) || Number(data.retencionHoras) || 0)
+                    : (Number(data.horas) || 0);
+                if (!horas) return;
+                if (!ajustesDetalleByEmp[empId]) ajustesDetalleByEmp[empId] = [];
+                ajustesDetalleByEmp[empId].push({
+                    id: d.id,
+                    tipo,
+                    fecha: fechaDate,
+                    horas,
+                    motivo: data.motivo ? String(data.motivo) : undefined,
+                });
             });
-            const finalEmpRows = empRows.map(row => {
+
+            const applyAdj = (row: any) => {
                 const adj = ajustesByEmp[row.id] || 0;
-                if (adj === 0) return row;
+                if (adj === 0 && !(ajustesDetalleByEmp[row.id]?.length)) return row;
                 return {
                     ...row,
-                    total: row.total + adj,
-                    horasTeoricas: row.horasTeoricas + adj,
+                    total: (row.total || 0) + adj,
+                    horasTeoricas: (row.horasTeoricas || 0) + adj,
                     horasCobertura: (row.horasCobertura ?? 0) + adj,
+                    horasReales: Math.max(0, (row.horasReales || 0) + adj),
+                    horasRealesCobertura: Math.max(0, (row.horasRealesCobertura || 0) + adj),
+                    ajusteHoras: adj,
+                    ajustesDetalle: ajustesDetalleByEmp[row.id] || [],
                 };
-            });
+            };
+
+            let finalEmpRows = empRows.map(applyAdj);
+            // Legajos solo con ajuste (sin turnos en el rango).
+            for (const [empId, adj] of Object.entries(ajustesByEmp)) {
+                if (finalEmpRows.some((r) => r.id === empId)) continue;
+                if (!adj) continue;
+                finalEmpRows.push(applyAdj({
+                    id: empId,
+                    type: 'EMPLOYEE',
+                    name: empMap[empId] || 'Desconocido',
+                    legajo: empMetaMap[empId]?.legajo || '',
+                    shiftsTotal: 0,
+                    shifts: 0,
+                    shiftsOperativos: 0,
+                    novedadesRRHH: 0,
+                    total: 0,
+                    horasTeoricas: 0,
+                    horasCobertura: 0,
+                    horasDespliegue: 0,
+                    horasReales: 0,
+                    horasRealesCobertura: 0,
+                    horasRealesDespliegue: 0,
+                    horasExtra: 0,
+                    turnosConDatosReales: 0,
+                    diurnas: 0,
+                    nocturnas: 0,
+                    extra50: 0,
+                    extra100: 0,
+                    plusFeriado: 0,
+                    desglose: { plan: 0, ext: 0, adv: 0, cobertura: 0, ft: 0, tura: 0, eventos: 0 },
+                    ftCount: 0,
+                    ffCount: 0,
+                    rawShifts: [],
+                }));
+            }
 
             setEmployeeReport(finalEmpRows.sort((a,b) => b.total - a.total));
 

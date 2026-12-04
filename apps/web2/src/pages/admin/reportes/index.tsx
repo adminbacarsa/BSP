@@ -1715,7 +1715,7 @@ export default function ReportsPage() {
                 };
             });
 
-        const totalSum = rowsWithData.reduce((acc:any, curr:any) => ({
+        const totalSumBase = rowsWithData.reduce((acc:any, curr:any) => ({
             total: acc.total + curr.total,
             horasTrabajadas: acc.horasTrabajadas + curr.horasTrabajadas,
             day: acc.day + curr.day,
@@ -1723,6 +1723,14 @@ export default function ReportsPage() {
             h100: acc.h100 + curr.h100,
             hFeriado: acc.hFeriado + curr.hFeriado
         }), { total: 0, horasTrabajadas: 0, day: 0, night: 0, h100: 0, hFeriado: 0 });
+        const adjHs = Number(detailItem.ajusteHoras) || 0;
+        const ajustesDetalle = Array.isArray(detailItem.ajustesDetalle) ? detailItem.ajustesDetalle : [];
+        const totalSum = {
+            ...totalSumBase,
+            total: totalSumBase.total + adjHs,
+            horasTrabajadas: Math.max(0, totalSumBase.horasTrabajadas + adjHs),
+            day: totalSumBase.day + Math.max(0, adjHs),
+        };
 
         const { horasSimples, excedente50: excedente } = liquidacion200FromWorkedHours(totalSum.horasTrabajadas);
         const ausenciasCount      = rowsWithData.filter((r: any) => r.isAbsent).length;
@@ -1980,6 +1988,18 @@ export default function ReportsPage() {
                                 })}
                             </tbody>
                             <tfoot className="bg-slate-800 text-white font-bold text-xs">
+                                {adjHs !== 0 && (
+                                    <tr className="bg-indigo-950/80">
+                                        <td colSpan={4} className="py-2 px-3 text-right text-indigo-200">
+                                            Ajustes RRHH{ajustesDetalle.length ? ` (${ajustesDetalle.length})` : ''}
+                                        </td>
+                                        <td className="py-2 px-2 text-center text-indigo-200">{adjHs >= 0 ? '+' : ''}{adjHs.toFixed(1)}</td>
+                                        <td className="py-2 px-2 text-center font-black text-indigo-100">{adjHs >= 0 ? '+' : ''}{adjHs.toFixed(1)}</td>
+                                        <td colSpan={5} className="py-2 px-2 text-[10px] text-indigo-300/80 truncate">
+                                            {ajustesDetalle.map((a: any) => `${a.tipo === 'RETENCION_FALTANTE' ? 'Retención' : 'Ajuste'} ${a.horas >= 0 ? '+' : ''}${Number(a.horas).toFixed(1)}h`).join(' · ')}
+                                        </td>
+                                    </tr>
+                                )}
                                 <tr>
                                     <td colSpan={4} className="py-2.5 px-3 text-right uppercase tracking-wide text-slate-300">Subtotal visible</td>
                                     <td className="py-2.5 px-2 text-center text-slate-400">{totalSum.total.toFixed(1)}</td>

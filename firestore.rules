@@ -1013,7 +1013,9 @@ service cloud.firestore {
     // H2f. Escritura solo Admin SDK. La lectura permite «Actualizando…» en Banco de Horas.
     match /hours_ledger_dirty/{docId} {
       allow read: if tenantAdminRead();
-      allow write: if false;
+      // Admin tenant: marcar mes sucio tras correcciones RRHH (ajustes_horas).
+      allow create, update: if tenantAdminCreate() || tenantAdminUpdate();
+      allow delete: if false;
     }
     match /hours_ledger_jobs/{jobId} {
       allow read: if tenantAdminRead();

@@ -298,11 +298,13 @@ export function personaStatsToPayrollFigures(
     ajusteHoras = 0,
 ): PersonaPayrollFigures {
     const { stats } = entry;
-    const bolsa = Math.max(0, stats.horasReales - stats.extra100);
+    const adj = Number(ajusteHoras) || 0;
+    const hsReales = Math.max(0, stats.horasReales + adj);
+    const bolsa = Math.max(0, hsReales - stats.extra100);
     return {
         acumulado: {
-            hsTeoricas: round2(stats.horasTeoricas + ajusteHoras),
-            hsReales: round2(stats.horasReales),
+            hsTeoricas: round2(stats.horasTeoricas + adj),
+            hsReales: round2(hsReales),
             diurnas: round2(stats.totalDiurnas),
             nocturnas: round2(stats.totalNocturnas),
             al50: round2(stats.extra50),
@@ -312,14 +314,14 @@ export function personaStatsToPayrollFigures(
         liquidacion200: {
             bolsa: round2(bolsa),
             hsSimples: round2(Math.min(bolsa, 200)),
-            al50: round2(stats.extra50),
+            al50: round2(Math.max(0, bolsa - 200)),
         },
-        totales: round2(stats.totales),
+        totales: round2(stats.totales + adj),
         desglose: {
             plan: round2(stats.desglose.plan),
             ext: round2(stats.desglose.ext),
             adv: round2(stats.desglose.adv),
-            cobertura: round2(stats.desglose.cobertura),
+            cobertura: round2(stats.desglose.cobertura + adj),
             ft: round2(stats.desglose.ft),
             tura: round2(stats.desglose.tura),
             eventos: round2(stats.desglose.eventos),
@@ -329,20 +331,38 @@ export function personaStatsToPayrollFigures(
     };
 }
 
-/** Ajustes manuales `ajustes_horas` (tipo AJUSTE_HORAS): suman a teóricas, igual que Reportes. */
+/**
+ * Ajustes manuales RRHH `ajustes_horas`:
+ * - AJUSTE_HORAS: `horas` (puede ser negativo)
+ * - RETENCION_FALTANTE: horas de más sobre retención (`horas` o legacy `retencionHoras`)
+ */
 export function sumPersonaAjustesHoras(
-    ajustes: Array<{ tipo?: unknown; fecha?: unknown; employeeId?: unknown; horas?: unknown }>,
+    ajustes: Array<Record<string, unknown>>,
     rangeStart: Date,
     rangeEnd: Date,
 ): Record<string, number> {
     const out: Record<string, number> = {};
     for (const a of ajustes) {
-        if (a.tipo !== 'AJUSTE_HORAS') continue;
-        const f = a.fecha as { toDate?: () => Date } | undefined;
-        const fecha = f && typeof f.toDate === 'function' ? f.toDate() : null;
+        const tipo = String(a.tipo ?? '');
+        if (tipo !== 'AJUSTE_HORAS' && tipo !== 'RETENCION_FALTANTE') continue;
+        const f = a.fecha as { toDate?: () => Date } | Date | string | null | undefined;
+        let fecha: Date | null = null;
+        if (f && typeof f === 'object' && typeof (f as { toDate?: () => Date }).toDate === 'function') {
+            fecha = (f as { toDate: () => Date }).toDate();
+        } else if (f instanceof Date) {
+            fecha = f;
+        } else if (typeof f === 'string' && f) {
+            const d = new Date(f);
+            fecha = Number.isNaN(d.getTime()) ? null : d;
+        }
         if (!fecha || fecha < rangeStart || fecha > rangeEnd) continue;
-        const emp = String(a.employeeId ?? '');
-        out[emp] = (out[emp] || 0) + (Number(a.horas) || 0);
+        const emp = String(a.employeeId ?? '').trim();
+        if (!emp) continue;
+        const horas = tipo === 'RETENCION_FALTANTE'
+            ? (Number(a.horas) || Number(a.retencionHoras) || 0)
+            : (Number(a.horas) || 0);
+        if (!horas) continue;
+        out[emp] = (out[emp] || 0) + horas;
     }
     return out;
 }

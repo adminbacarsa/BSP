@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   collection, query, where, orderBy, getDocs, addDoc,
-  doc, updateDoc, serverTimestamp, Timestamp, limit,
+  doc, updateDoc, setDoc, serverTimestamp, Timestamp, limit,
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { db } from '@/lib/firebase';
@@ -68,8 +68,15 @@ const EMPTY_FORM: CorrForm = {
   retencionHoras: '', retencionMinutos: '0', motivo: '',
 };
 
-const toDecimalHours = (h: string, m: string) =>
-  (parseInt(h || '0', 10) || 0) + (parseInt(m || '0', 10) || 0) / 60;
+/** Horas decimales; el signo de `h` (p. ej. "-2") aplica también a los minutos. */
+const toDecimalHours = (h: string, m: string) => {
+  const raw = String(h ?? '').trim();
+  const neg = raw.startsWith('-');
+  const absH = Math.abs(parseInt(raw.replace(/^-/, '') || '0', 10) || 0);
+  const absM = Math.abs(parseInt(String(m || '0'), 10) || 0);
+  const v = absH + absM / 60;
+  return neg ? -v : v;
+};
 
 const fmtHorasMinutos = (h: number) => {
   const sign = h < 0 ? '-' : '+';
@@ -211,7 +218,7 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
 
   useEffect(() => { loadCorrections(); }, [loadCorrections]);
 
-  // Cargar turnos del día cuando cambia empleado/fecha en el modal
+  // Cargar turnos del día (presencia, código, retención — vincular turno retenido).
   useEffect(() => {
     if (!form.employeeId || !form.fecha || form.tipo === 'AJUSTE_HORAS') {
       setTurnos([]);
@@ -247,7 +254,7 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
     if (!form.motivo.trim())                            { addToast('El motivo es obligatorio', 'error'); return; }
     if (form.tipo === 'AJUSTE_HORAS' && !form.horas && !form.minutos)   { addToast('Ingresá horas o minutos a ajustar', 'error'); return; }
     if (form.tipo === 'CORRECCION_CODIGO' && !form.codigoDespues) { addToast('Seleccioná el código nuevo', 'error'); return; }
-    if (form.tipo === 'RETENCION_FALTANTE' && !form.retencionHoras && !form.retencionMinutos) { addToast('Ingresá la duración de la retención', 'error'); return; }
+    if (form.tipo === 'RETENCION_FALTANTE' && !form.retencionHoras && !form.retencionMinutos) { addToast('Ingresá las horas de más de la retención', 'error'); return; }
 
     setSaving(true);
     try {
@@ -268,6 +275,7 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
 
       if (form.tipo === 'AJUSTE_HORAS') {
         corrData.horas = toDecimalHours(form.horas, form.minutos);
+        corrData.origen = 'RRHH_CORRECCIONES';
       }
 
       if (form.tipo === 'CORRECCION_PRESENCIA' && form.turnoId) {
@@ -286,36 +294,46 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
         await updateDoc(doc(db, 'turnos', form.turnoId), { code: form.codigoDespues });
       }
 
+      // Horas de más sobre un turno ya retenido (no crea un RET nuevo).
       if (form.tipo === 'RETENCION_FALTANTE') {
-        const retenHoras = toDecimalHours(form.retencionHoras, form.retencionMinutos);
+        const retenHoras = Math.abs(toDecimalHours(form.retencionHoras, form.retencionMinutos));
+        const baseTurno = (form.turnoId
+          ? turnos.find((t: any) => t.id === form.turnoId)
+          : turnos[0]) as any;
+        corrData.horas = retenHoras;
         corrData.retencionHoras = retenHoras;
-        const baseTurno = turnos[0] as any;
-        const baseDate  = new Date(form.fecha + 'T00:00:00');
-        const startTs   = baseTurno?.endTime
-          || Timestamp.fromDate(new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate(), 6, 0));
-        const endTs = Timestamp.fromDate(
-          new Date((startTs.toDate ? startTs.toDate() : new Date(startTs)).getTime() + retenHoras * 3600000)
-        );
-        await addDoc(collection(db, 'turnos'), {
-          employeeId:   form.employeeId,
-          empresaId,
-          objectiveId:  baseTurno?.objectiveId  || null,
-          clientId:     baseTurno?.clientId     || null,
-          objectiveName: baseTurno?.objectiveName || null,
-          code:    'RET',
-          origin:  'RETEN',
-          isReten: true,
-          startTime: startTs,
-          endTime:   endTs,
-          isPresent: true,
-          isAbsent:  false,
-          draft:     false,
-          createdAt: serverTimestamp(),
-          notes: `Retención manual — ${form.motivo}`,
-        });
+        corrData.origen = 'RRHH_CORRECCIONES';
+        if (baseTurno?.id) {
+          corrData.turnoId = baseTurno.id;
+          corrData.objectiveId = baseTurno.objectiveId || null;
+          corrData.objectiveName = baseTurno.objectiveName || null;
+          corrData.clientId = baseTurno.clientId || null;
+        }
       }
 
       await addDoc(collection(db, 'ajustes_horas'), corrData);
+
+      // Marca el mes del ledger sucio (Admin SDK lo procesa; rules permiten create a admin tenant).
+      if (
+        (form.tipo === 'AJUSTE_HORAS' || form.tipo === 'RETENCION_FALTANTE')
+        && empresaId
+        && /^\d{4}-\d{2}-\d{2}$/.test(form.fecha)
+      ) {
+        const periodKey = form.fecha.slice(0, 7);
+        const dirtyId = `${empresaId}__empresa_${periodKey}`.replace(/[/\s#?[\]]+/g, '_').slice(0, 700);
+        const due = Timestamp.fromMillis(Date.now() + 2 * 60 * 1000);
+        void setDoc(doc(db, 'hours_ledger_dirty', dirtyId), {
+          empresaId,
+          objectiveId: '_empresa',
+          periodKey,
+          reason: `ajustes_horas:${form.tipo}`,
+          dueAt: due,
+          touchAt: Timestamp.now(),
+        }, { merge: true }).catch((err) => {
+          console.warn('[CorreccionesTab] hours_ledger_dirty', err);
+        });
+      }
+
       addToast('Corrección registrada', 'success');
       setShowModal(false);
       loadCorrections();
@@ -336,10 +354,10 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
   };
 
   const ajusteNeto = corrections
-    .filter(c => c.tipo === 'AJUSTE_HORAS')
-    .reduce((acc, c) => acc + (c.horas || 0), 0);
+    .filter(c => c.tipo === 'AJUSTE_HORAS' || c.tipo === 'RETENCION_FALTANTE')
+    .reduce((acc, c) => acc + (Number(c.horas) || Number(c.retencionHoras) || 0), 0);
 
-  const corrCount = corrections.filter(c => c.tipo !== 'AJUSTE_HORAS').length;
+  const corrCount = corrections.filter(c => c.tipo !== 'AJUSTE_HORAS' && c.tipo !== 'RETENCION_FALTANTE').length;
 
   const fmtDateTime = (ts: unknown) => {
     const d = toDate(ts);
@@ -404,6 +422,9 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
             <button onClick={loadCorrections} className="p-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-400 hover:text-indigo-600 transition-colors">
               <RefreshCw size={14}/>
             </button>
+            <p className="text-[10px] text-slate-400 font-medium max-w-[220px] leading-snug">
+              Listado = mes calendario. Liquidaci&oacute;n usa ciclo 26→25.
+            </p>
           </div>
           {canAdjust && (
             <button onClick={() => handleOpenModal()}
@@ -498,7 +519,9 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
                         </span>
                       )}
                       {c.tipo === 'RETENCION_FALTANTE' && (
-                        <span className="font-black text-rose-700">{fmtHorasMinutos(c.retencionHoras || 0)} retenci&oacute;n</span>
+                        <span className="font-black text-rose-700">
+                          {fmtHorasMinutos(c.horas || c.retencionHoras || 0)} retenci&oacute;n
+                        </span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-slate-500 max-w-[200px] truncate" title={c.motivo}>{c.motivo}</td>
@@ -592,7 +615,7 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
               )}
 
               {/* Selector de turno para tipos que lo necesitan */}
-              {(form.tipo === 'CORRECCION_PRESENCIA' || form.tipo === 'CORRECCION_CODIGO') && (
+              {(form.tipo === 'CORRECCION_PRESENCIA' || form.tipo === 'CORRECCION_CODIGO' || form.tipo === 'RETENCION_FALTANTE') && (
                 <div>
                   <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block mb-1">
                     Turno del d&iacute;a {loadingTurnos ? '(cargando…)' : `(${turnos.length} encontrado${turnos.length !== 1 ? 's' : ''})`}
@@ -655,10 +678,10 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
                 </div>
               )}
 
-              {/* RETENCION_FALTANTE */}
+              {/* RETENCION_FALTANTE — horas de más sobre un turno ya retenido */}
               {form.tipo === 'RETENCION_FALTANTE' && (
                 <div>
-                  <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block mb-1">Duraci&oacute;n de la retenci&oacute;n</label>
+                  <label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block mb-1">Horas de m&aacute;s (retenci&oacute;n)</label>
                   <div className="flex items-center gap-2">
                     <input type="number" min="0" max="12" placeholder="0"
                       value={form.retencionHoras} onChange={e => setForm(f => ({ ...f, retencionHoras: e.target.value }))}
@@ -671,7 +694,9 @@ export default function CorreccionesTab({ employees, canAdjust }: Props) {
                     />
                     <span className="text-xs font-bold text-slate-500">min</span>
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-1">Se crear&aacute; un turno de tipo RET a partir del egreso del turno del d&iacute;a.</p>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Sum&aacute; las horas extras del turno retenido (no crea un RET nuevo). Impactan liquidaci&oacute;n y reportes.
+                  </p>
                 </div>
               )}
 

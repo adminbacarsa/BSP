@@ -20,6 +20,7 @@ import {
     buildPersonaPublishStatusMap,
     personaEmployeeDisplayName,
     personaStatsToPayrollFigures,
+    sumPersonaAjustesHoras,
 } from '@cosp/hours-core';
 import {
     fmtCuil,
@@ -158,6 +159,24 @@ export async function buildLiquidacionSnapshotPersona(
     const lockedAtRaw = lockDoc.exists ? lockDoc.data()?.lockedAt : null;
     const lockedAt = lockedAtRaw ? tsToDate(lockedAtRaw)?.toISOString() ?? null : null;
 
+    // 5b) Ajustes RRHH del ciclo (AJUSTE_HORAS + RETENCION_FALTANTE).
+    let ajustesByEmp: Record<string, number> = {};
+    try {
+        const ajustesSnap = await db
+            .collection('ajustes_horas')
+            .where('empresaId', '==', empresaId)
+            .where('fecha', '>=', tStart)
+            .where('fecha', '<=', tEnd)
+            .get();
+        ajustesByEmp = sumPersonaAjustesHoras(
+            ajustesSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Record<string, unknown>)),
+            cycle.cycleStart,
+            cycle.cycleEnd,
+        );
+    } catch (err) {
+        console.warn('[calcPersona] ajustes_horas', err);
+    }
+
     const book = buildPersonaBook({
         turnos,
         ausencias,
@@ -198,7 +217,7 @@ export async function buildLiquidacionSnapshotPersona(
         rrhhByEmp.set(empId, bucket);
     }
 
-    const allItems: EmployeeLiquidacion[] = book.employees.map(({ employeeId, shifts, stats }) => {
+    const buildItem = (employeeId: string, shifts: any[], stats: any): EmployeeLiquidacion => {
         const empData = (empDataById.get(employeeId) || {}) as Record<string, unknown>;
         const fullName = personaEmployeeDisplayName(empData as { name?: unknown; firstName?: unknown; lastName?: unknown });
         const dni = String(empData.dni || '').trim();
@@ -207,7 +226,7 @@ export async function buildLiquidacionSnapshotPersona(
             ? String(empData.fileNumber || empData.legajo)
             : null;
         const laborAgreement = empData.laborAgreement ? String(empData.laborAgreement) : null;
-        const figures = personaStatsToPayrollFigures({ shifts, stats }, 0);
+        const figures = personaStatsToPayrollFigures({ shifts, stats }, ajustesByEmp[employeeId] || 0);
 
         return {
             employee: { id: employeeId, dni, cuil, fileNumber, fullName, laborAgreement },
@@ -229,7 +248,34 @@ export async function buildLiquidacionSnapshotPersona(
             turnosConFichada: figures.turnosConFichada,
             warnings: [],
         };
-    });
+    };
+
+    const allItems: EmployeeLiquidacion[] = book.employees.map(({ employeeId, shifts, stats }) =>
+        buildItem(employeeId, shifts, stats),
+    );
+
+    // Legajos solo con ajuste (sin turnos en el ciclo).
+    for (const empId of Object.keys(ajustesByEmp)) {
+        if (allItems.some((it) => it.employee.id === empId)) continue;
+        if (!empNameById[empId] || !ajustesByEmp[empId]) continue;
+        allItems.push(buildItem(empId, [], {
+            horasTeoricas: 0,
+            horasCobertura: 0,
+            horasDespliegue: 0,
+            horasReales: 0,
+            horasRealesCobertura: 0,
+            horasRealesDespliegue: 0,
+            horasExtra: 0,
+            turnosConDatosReales: 0,
+            totalDiurnas: 0,
+            totalNocturnas: 0,
+            extra50: 0,
+            extra100: 0,
+            plusFeriado: 0,
+            totales: 0,
+            desglose: { plan: 0, ext: 0, adv: 0, cobertura: 0, ft: 0, tura: 0, eventos: 0 },
+        }));
+    }
 
     allItems.sort((a, b) => a.employee.fullName.localeCompare(b.employee.fullName, 'es'));
 
