@@ -397,9 +397,8 @@ function useTurnosHoy({
     }
 
     setLoading(true);
-    const start = new Date();
-    start.setDate(start.getDate() - 1);
-    start.setHours(12, 0, 0, 0);
+    // Ventana viva: ~16 h atrás (nocturnos) → fin de mañana (RET). Antes: ayer 12:00→mañana 23:59 (~2,5 d).
+    const start = new Date(Date.now() - 16 * 60 * 60 * 1000);
     const end = new Date();
     end.setDate(end.getDate() + 1);
     end.setHours(23, 59, 59, 999);
@@ -831,8 +830,8 @@ function useTurnosHoy({
       setLoading(false);
     };
 
-    // Catálogos: getDocs + refresh (no onSnapshot permanente — escala mal a 100 objetivos × N operadores).
-    const CATALOG_MS = 5 * 60 * 1000;
+    // Catálogos: 1 getDocs al abrir + refresh largo (no cada 5 min ni al volver a la pestaña).
+    const CATALOG_MS = 45 * 60 * 1000;
     let cancelled = false;
     const loadCatalogs = async () => {
       try {
@@ -874,10 +873,6 @@ function useTurnosHoy({
     };
     void loadCatalogs();
     const catalogInterval = setInterval(() => { void loadCatalogs(); }, CATALOG_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void loadCatalogs();
-    };
-    document.addEventListener('visibilitychange', onVisible);
 
     const q = query(
       empresaCollectionQuery('turnos', empresaId, scopeEmpresa),
@@ -900,7 +895,6 @@ function useTurnosHoy({
     return () => {
       cancelled = true;
       clearInterval(catalogInterval);
-      document.removeEventListener('visibilitychange', onVisible);
       unsub();
       lastTurnosSnapRef.current = null;
     };

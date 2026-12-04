@@ -291,7 +291,7 @@ const opsPublishMonthsAround = (base: Date): Array<{ year: number; month: number
 const ymdArOps = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 
 /** Intervalo de refresco de catálogos estáticos (empleados/clientes/SLA) — no hace falta onSnapshot. */
-const OPS_CATALOG_REFRESH_MS = 5 * 60 * 1000;
+const OPS_CATALOG_REFRESH_MS = 45 * 60 * 1000;
 
 export const useOperacionesMonitor = (
     forcedClientId?: string | null,
@@ -435,14 +435,9 @@ export const useOperacionesMonitor = (
 
         void loadCatalogs();
         const interval = setInterval(() => { void loadCatalogs(); }, OPS_CATALOG_REFRESH_MS);
-        const onVisible = () => {
-            if (document.visibilityState === 'visible') void loadCatalogs();
-        };
-        document.addEventListener('visibilitychange', onVisible);
         return () => {
             cancelled = true;
             clearInterval(interval);
-            document.removeEventListener('visibilitychange', onVisible);
         };
     }, [enabled, empresaId, empresa, migracionCompleta, scopeEmpresa]);
 
@@ -557,8 +552,9 @@ export const useOperacionesMonitor = (
 
     useEffect(() => {
         if (!enabled || !empresaId || empresa === null) return;
-        const start = new Date(); start.setDate(start.getDate() - 1); start.setHours(12,0,0,0); // ayer al mediodía — cubre turnos nocturnos que arrancan a las 22-23hs
-        const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23,59,59,999);   // mañana al final — cubre planificación del día siguiente
+        // ~16 h atrás (nocturnos) → fin de mañana (RET / lookahead). Antes: ayer 12:00→mañana 23:59.
+        const start = new Date(Date.now() - 16 * 60 * 60 * 1000);
+        const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23,59,59,999);
         const turnosBase = query(
             empresaCollectionQuery('turnos', empresaId, scopeEmpresa),
             where('startTime', '>=', Timestamp.fromDate(start)),
