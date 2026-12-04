@@ -275,9 +275,32 @@ const countPresentOnSlot = (
     checkSlotCoverage(slotStart, slotEnd, [s]),
 ).length;
 
-export const useOperacionesMonitor = (forcedClientId?: string | null) => {
+/** Meses de publicación que Ops necesita (anterior / actual / siguiente) para turnos nocturnos y lookahead. */
+const opsPublishMonthsAround = (base: Date): Array<{ year: number; month: number }> => {
+    const y = base.getFullYear();
+    const m = base.getMonth() + 1;
+    return [-1, 0, 1].map((delta) => {
+        let month = m + delta;
+        let year = y;
+        if (month < 1) { month = 12; year -= 1; }
+        if (month > 12) { month = 1; year += 1; }
+        return { year, month };
+    });
+};
+
+const ymdArOps = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+
+/** Intervalo de refresco de catálogos estáticos (empleados/clientes/SLA) — no hace falta onSnapshot. */
+const OPS_CATALOG_REFRESH_MS = 5 * 60 * 1000;
+
+export const useOperacionesMonitor = (
+    forcedClientId?: string | null,
+    opts?: { enabled?: boolean },
+) => {
     // Pestaña vieja tras un deploy: sigue leyendo, pero no genera novedades ni turnos sola.
     const staleBuild = useStaleBuild();
+    /** false = no montar listeners (p. ej. redirect a Modo Rápido evita doble factura de lecturas). */
+    const enabled = opts?.enabled !== false;
     const [now, setNow] = useState(new Date());
     const [rawShifts, setRawShifts] = useState<any[]>([]);
     // Vacantes virtuales: solo con malla del servidor y tras 60 s estables (anti-fantasma, auditoría 02/10).
@@ -285,7 +308,7 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
     const virtualVacancySeenAt = useRef(new Map<string, number>());
     // RFZ/TURA se guardan con startTime/endTime como string ISO (no Timestamp), por lo que el
     // listener principal de `turnos` (que filtra por rango Timestamp) NO los devuelve. Se traen
-    // en un listener aparte filtrando por `code` y se mergean en mergedRawShifts.
+    // en un listener aparte filtrando por `code`+`fecha` y se mergean en mergedRawShifts.
     const [rawRefuerzos, setRawRefuerzos] = useState<any[]>([]);
     const [employees, setEmployees] = useState<any[]>([]);
     const [objectives, setObjectives] = useState<any[]>([]);
@@ -320,7 +343,7 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
     /** Pin empresa "MR por defecto" — silencia alertas CC aunque no haya sesión abierta. */
     const [preferModoRapidoEmpresa, setPreferModoRapidoEmpresa] = useState(false);
     useEffect(() => {
-        if (!empresaId) {
+        if (!enabled || !empresaId) {
             setHasRoomManual(false);
             return;
         }
@@ -336,9 +359,9 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
             () => setHasRoomManual(false),
         );
         return () => unsub();
-    }, [empresaId]);
+    }, [enabled, empresaId]);
     useEffect(() => {
-        if (!empresaId) {
+        if (!enabled || !empresaId) {
             setPreferModoRapidoEmpresa(false);
             return;
         }
@@ -349,66 +372,94 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
             () => setPreferModoRapidoEmpresa(false),
         );
         return () => unsub();
-    }, [empresaId]);
-    const suppressCcAutoAlerts = hasRoomManual || preferModoRapidoEmpresa;
+    }, [enabled, empresaId]);
+    // enabled=false (pin MR en página clásica): tampoco fabricar alertas/novedades CC.
+    const suppressCcAutoAlerts = !enabled || hasRoomManual || preferModoRapidoEmpresa;
 
-    // Fuerza re-suscripción de listeners al volver de background o reconectar red.
-    // El intervalo periódico fue eliminado: Firestore gestiona la reconexión internamente
-    // y el onError del listener de turnos ya llama setRefreshKey ante fallos de red.
+    // Solo re-suscribe el listener de turnos ante error de red (NO al volver de pestaña:
+    // visibility/online remount cobraba de nuevo empleados+clientes+turnos+SLA+planif enteros).
     const [refreshKey, setRefreshKey] = useState(0);
-    useEffect(() => {
-        const bump = () => setRefreshKey(k => k + 1);
-        const onVisible = () => { if (document.visibilityState === 'visible') bump(); };
-        document.addEventListener('visibilitychange', onVisible);
-        window.addEventListener('online', bump);
-        return () => {
-            document.removeEventListener('visibilitychange', onVisible);
-            window.removeEventListener('online', bump);
-        };
-    }, []);
 
-    useEffect(() => { setNow(new Date()); const t = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(t); }, []);
-
-    // SUSCRIPCIONES
     useEffect(() => {
-        if (!empresaId || empresa === null) return; // esperar a que cargue el doc de empresa (migracionCompleta puede cambiar)
+        if (!enabled) return;
+        setNow(new Date());
+        const t = setInterval(() => setNow(new Date()), 30000);
+        return () => clearInterval(t);
+    }, [enabled]);
+
+    // CATÁLOGOS (empleados / clientes / SLA): getDocs + refresh periódico / al volver a la pestaña.
+    // Eran onSnapshot permanentes: cada update de push token en un empleado cobraba 1 lectura × operador.
+    useEffect(() => {
+        if (!enabled || !empresaId || empresa === null) return;
         const auth = getAuth();
         if (auth.currentUser) setOperatorInfo({ name: auth.currentUser.email?.split('@')[0] || 'Op', startTime: new Date() });
+
+        let cancelled = false;
+        const mapEmps = (docs: any[]) => docs.map(d => ({ id: d.id, fullName: `${d.data().lastName} ${d.data().firstName}`, ...d.data() }));
+        const buildObjectives = (docs: any[]) => {
+            const objs: any[] = [];
+            docs.forEach(d => {
+                const data = d.data();
+                if (data.objetivos) data.objetivos.forEach((o: any) => objs.push({ ...o, clientName: data.name, clientId: d.id }));
+                else objs.push({ id: d.id, name: data.name, clientName: data.name, clientId: d.id });
+            });
+            return objs;
+        };
+
+        const loadCatalogs = async () => {
+            try {
+                const empQ = empresaCollectionQuery('empleados', empresaId, scopeEmpresa);
+                const clientsQ = empresaCollectionQuery('clients', empresaId, scopeEmpresa);
+                const svcQ = query(empresaCollectionQuery('servicios_sla', empresaId, scopeEmpresa), where('status', '==', 'active'));
+                const [empSnap, clientsSnap, svcSnap] = await Promise.all([
+                    getDocs(empQ),
+                    getDocs(clientsQ),
+                    getDocs(svcQ),
+                ]);
+                if (cancelled) return;
+                const empDocs = empSnap.docs.filter(d => belongsToEmpresaView(d.data(), empresaId, migracionCompleta));
+                setEmployees(mapEmps(empDocs));
+                readyFlags.current.employees = true;
+                const clientDocs = clientsSnap.docs.filter(d => belongsToEmpresaView(d.data(), empresaId, migracionCompleta));
+                setObjectives(buildObjectives(clientDocs));
+                readyFlags.current.objectives = true;
+                const rows = svcSnap.docs
+                    .map(d => ({ id: d.id, ...d.data() } as { id: string; empresaId?: unknown }))
+                    .filter(r => belongsToEmpresaView(r, empresaId, migracionCompleta));
+                setServicesSLA(rows);
+                checkReady();
+            } catch (err) {
+                console.warn('[useOperacionesMonitor] catálogos getDocs error:', err);
+            }
+        };
+
+        void loadCatalogs();
+        const interval = setInterval(() => { void loadCatalogs(); }, OPS_CATALOG_REFRESH_MS);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') void loadCatalogs();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, [enabled, empresaId, empresa, migracionCompleta, scopeEmpresa]);
+
+    // SUSCRIPCIONES EN VIVO (ventana chica / estados que cambian en el turno)
+    useEffect(() => {
+        if (!enabled || !empresaId || empresa === null) return;
         const unsubs: Function[] = [];
 
-        const mapEmps = (docs: any[]) => docs.map(d => ({ id: d.id, fullName: `${d.data().lastName} ${d.data().firstName}`, ...d.data() }));
-        const empQ = empresaCollectionQuery('empleados', empresaId, scopeEmpresa);
-        unsubs.push(onSnapshot(empQ, snap => {
-            const docs = snap.docs.filter(d => belongsToEmpresaView(d.data(), empresaId, migracionCompleta));
-            setEmployees(mapEmps(docs));
-            readyFlags.current.employees = true; checkReady();
-        }));
-
-        const buildObjectives = (docs: any[]) => { const objs: any[] = []; docs.forEach(d => { const data = d.data(); if (data.objetivos) data.objetivos.forEach((o: any) => objs.push({ ...o, clientName: data.name, clientId: d.id })); else objs.push({ id: d.id, name: data.name, clientName: data.name, clientId: d.id }); }); return objs; };
-        const clientsQ = empresaCollectionQuery('clients', empresaId, scopeEmpresa);
-        unsubs.push(onSnapshot(clientsQ, snap => {
-            const docs = snap.docs.filter(d => belongsToEmpresaView(d.data(), empresaId, migracionCompleta));
-            setObjectives(buildObjectives(docs));
-            readyFlags.current.objectives = true; checkReady();
-        }));
-
-        const svcQ = query(empresaCollectionQuery('servicios_sla', empresaId, scopeEmpresa), where('status', '==', 'active'));
-        unsubs.push(onSnapshot(svcQ, snap => {
-            const rows = snap.docs
-                .map(d => ({ id: d.id, ...d.data() } as { id: string; empresaId?: unknown }))
-                .filter(r => belongsToEmpresaView(r, empresaId, migracionCompleta));
-            setServicesSLA(rows);
-        }));
         // Eventos: `fecha` es el primer día del evento; un evento largo sigue vigente hoy aunque haya
         // empezado semanas atrás, por eso la ventana arranca 45 días antes. Mismo índice que eventoService.
         const evDesde = new Date(); evDesde.setDate(evDesde.getDate() - 45);
         const evHasta = new Date(); evHasta.setDate(evHasta.getDate() + 1);
-        const ymdAr = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
         const eventosQ = query(
             collection(db, 'eventos'),
             where('empresaId', '==', empresaId),
-            where('fecha', '>=', ymdAr(evDesde)),
-            where('fecha', '<=', ymdAr(evHasta)),
+            where('fecha', '>=', ymdArOps(evDesde)),
+            where('fecha', '<=', ymdArOps(evHasta)),
             orderBy('fecha'),
         );
         unsubs.push(onSnapshot(eventosQ, snap => {
@@ -435,25 +486,49 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
         }, (err) => {
             console.warn('[useOperacionesMonitor] convocatorias listener error:', err.code);
         }));
-        const planifQ = empresaCollectionQuery('planificacion_estados', empresaId, scopeEmpresa);
-        unsubs.push(onSnapshot(planifQ, snap => {
+
+        // Solo mes anterior/actual/siguiente (no toda la colección histórica de planificacion_estados).
+        const planifByMonth = new Map<string, Array<{ id: string; data: () => Record<string, unknown> }>>();
+        const rebuildPublishMap = () => {
             const map: Record<string, boolean> = {};
-            snap.docs.forEach(d => {
-                if (!belongsToEmpresaView(d.data(), empresaId, migracionCompleta)) return;
-                const data = d.data() as Record<string, unknown>;
-                // Solo considerar publicado si el doc tiene publishedAt (un borrador o despublicado no lo tiene)
-                if (!data.publishedAt) return;
-                const parsed = parsePlanificacionEstadoDocId(d.id);
-                if (parsed) {
-                    registerPublishedState(map, parsed.objectiveId, parsed.year, parsed.month);
-                }
-                const objId = String(data.objectiveId ?? data.objetivoId ?? parsed?.objectiveId ?? '').trim();
-                const y = Number(data.year ?? data.año ?? parsed?.year);
-                const m = Number(data.month ?? data.mes ?? parsed?.month);
-                if (objId) registerPublishedState(map, objId, y, m);
+            planifByMonth.forEach((docs) => {
+                docs.forEach((d) => {
+                    const data = d.data();
+                    if (!belongsToEmpresaView(data, empresaId, migracionCompleta)) return;
+                    if (!data.publishedAt) return;
+                    const parsed = parsePlanificacionEstadoDocId(d.id);
+                    if (parsed) {
+                        registerPublishedState(map, parsed.objectiveId, parsed.year, parsed.month);
+                    }
+                    const objId = String(data.objectiveId ?? data.objetivoId ?? parsed?.objectiveId ?? '').trim();
+                    const y = Number(data.year ?? data.año ?? parsed?.year);
+                    const m = Number(data.month ?? data.mes ?? parsed?.month);
+                    if (objId) registerPublishedState(map, objId, y, m);
+                });
             });
             setPublishStatusMap(map);
-        }));
+        };
+        opsPublishMonthsAround(new Date()).forEach(({ year, month }) => {
+            const key = `${year}-${month}`;
+            const planifQ = scopeEmpresa
+                ? query(
+                    empresaCollectionQuery('planificacion_estados', empresaId, true),
+                    where('year', '==', year),
+                    where('month', '==', month),
+                )
+                : query(
+                    collection(db, 'planificacion_estados'),
+                    where('year', '==', year),
+                    where('month', '==', month),
+                );
+            unsubs.push(onSnapshot(planifQ, snap => {
+                planifByMonth.set(key, snap.docs);
+                rebuildPublishMap();
+            }, (err) => {
+                console.warn('[useOperacionesMonitor] planificacion_estados listener error:', err.code);
+            }));
+        });
+
         const startLog = new Date(); startLog.setDate(startLog.getDate() - 2);
         unsubs.push(onSnapshot(buildAuditLogsRecentQuery(empresaId, scopeEmpresa, { since: startLog, limit: 120 }), (snap) => {
             setRecentLogs(sortAuditLogRows(snap.docs
@@ -478,10 +553,10 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
                 }), 200));
         }));
         return () => { unsubs.forEach(u => u()); };
-    }, [empresaId, empresa, migracionCompleta, scopeEmpresa, refreshKey]);
+    }, [enabled, empresaId, empresa, migracionCompleta, scopeEmpresa]);
 
     useEffect(() => {
-        if (!empresaId || empresa === null) return; // esperar a que cargue el doc de empresa
+        if (!enabled || !empresaId || empresa === null) return;
         const start = new Date(); start.setDate(start.getDate() - 1); start.setHours(12,0,0,0); // ayer al mediodía — cubre turnos nocturnos que arrancan a las 22-23hs
         const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23,59,59,999);   // mañana al final — cubre planificación del día siguiente
         const turnosBase = query(
@@ -503,16 +578,26 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
             setRefreshKey(k => k + 1);
         });
 
-        // Refuerzos (RFZ) y turnos agregados (TURA): startTime/endTime son string ISO, así que el
-        // rango Timestamp del listener principal los excluye. Listener aparte por `code`.
-        // Con scopeEmpresa=true agrega empresaId para reducir lecturas (requiere índice compuesto
-        // en Firestore: empresaId ASC, code ASC — crear desde la consola si aparece el error de índice).
+        // Refuerzos (RFZ) y turnos agregados (TURA): startTime string ISO fuera del rango Timestamp.
+        // Acotamos por `fecha` (YYYY-MM-DD) para no traer todos los RFZ/TURA históricos de la empresa.
         const startMs = start.getTime();
         const endMs = end.getTime();
+        const fechaDesde = ymdArOps(start);
+        const fechaHasta = ymdArOps(end);
         const refuerzosQ = scopeEmpresa
-            ? query(empresaCollectionQuery('turnos', empresaId, true), where('code', 'in', ['RFZ', 'TURA']))
-            : query(collection(db, 'turnos'), where('code', 'in', ['RFZ', 'TURA']));
-        const unsubRfz = onSnapshot(refuerzosQ, (snap) => {
+            ? query(
+                empresaCollectionQuery('turnos', empresaId, true),
+                where('code', 'in', ['RFZ', 'TURA']),
+                where('fecha', '>=', fechaDesde),
+                where('fecha', '<=', fechaHasta),
+            )
+            : query(
+                collection(db, 'turnos'),
+                where('code', 'in', ['RFZ', 'TURA']),
+                where('fecha', '>=', fechaDesde),
+                where('fecha', '<=', fechaHasta),
+            );
+        const applyRefuerzosSnap = (snap: { docs: Array<{ id: string; data: () => any }> }) => {
             setRawRefuerzos(snap.docs
                 .filter(d => belongsToEmpresaView(d.data(), empresaId, migracionCompleta))
                 .filter(d => d.data().isDeleted !== true)
@@ -521,12 +606,24 @@ export const useOperacionesMonitor = (forcedClientId?: string | null) => {
                     const t = s.shiftDateObj instanceof Date ? s.shiftDateObj.getTime() : NaN;
                     return !isNaN(t) && t >= startMs && t <= endMs;
                 }));
-        }, (err) => {
-            console.warn('[useOperacionesMonitor] refuerzos listener error:', err.code);
+        };
+        let unsubRfzFallback: Function | null = null;
+        let refuerzosFellBack = false;
+        const unsubRfz = onSnapshot(refuerzosQ, applyRefuerzosSnap, (err) => {
+            if (refuerzosFellBack) return;
+            refuerzosFellBack = true;
+            console.warn('[useOperacionesMonitor] refuerzos por fecha error, fallback sin fecha:', err.code);
+            // Índice aún no desplegado o docs legacy: cae al filtro solo por code (más caro).
+            const fallbackQ = scopeEmpresa
+                ? query(empresaCollectionQuery('turnos', empresaId, true), where('code', 'in', ['RFZ', 'TURA']))
+                : query(collection(db, 'turnos'), where('code', 'in', ['RFZ', 'TURA']));
+            unsubRfzFallback = onSnapshot(fallbackQ, applyRefuerzosSnap, (err2) => {
+                console.warn('[useOperacionesMonitor] refuerzos listener error:', err2.code);
+            });
         });
 
-        return () => { unsub(); unsubRfz(); };
-    }, [empresaId, empresa, migracionCompleta, scopeEmpresa, refreshKey]);
+        return () => { unsub(); unsubRfz(); if (unsubRfzFallback) unsubRfzFallback(); };
+    }, [enabled, empresaId, empresa, migracionCompleta, scopeEmpresa, refreshKey]);
 
     // Unifica turnos regulares (Timestamp) + refuerzos RFZ/TURA (string ISO). Dedup por id.
     const mergedRawShifts = useMemo(() => {

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import {
     Save, Building, FileText, Mail, Phone, AlertTriangle, Trash2,
     ShieldAlert, RefreshCw, Moon, Sun, Monitor, Zap, Hexagon, ArrowRight, X, Loader2,
-    UserCircle, BookOpen, ShieldCheck, ExternalLink, Layers, Palette
+    UserCircle, BookOpen, ShieldCheck, ExternalLink, Layers, Palette, Radio, LayoutList
 } from 'lucide-react';
 import { functions, db } from '@/lib/firebase';
 import { httpsCallable } from 'firebase/functions';
@@ -11,6 +11,7 @@ import { doc, getDocFromServer, setDoc } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useEmpresa } from '@/context/EmpresaContext';
+import { usePreferOpsModoRapido } from '@/hooks/usePreferOpsModoRapido';
 import { SuperAdminGuardPreviewPicker } from '@/components/empleado/SuperAdminGuardPreviewPicker';
 import { EMPLOYEE_APP_HOME, employeeAppPath } from '@/lib/employeeAppPaths';
 import EventualesDriveConfig from '@/components/admin/config/EventualesDriveConfig';
@@ -20,6 +21,8 @@ const PHRASE_DELETE_ALL_SHIFTS = 'BORRAR TODOS LOS TURNOS';
 export default function GeneralTab() {
     const { isSuperAdmin, userRole } = useAuth();
     const { empresaId } = useEmpresa();
+    const { preferModoRapido, setPreferModoRapido, ready: opsPreferReady } = usePreferOpsModoRapido();
+    const [savingOpsPrefer, setSavingOpsPrefer] = useState(false);
     const canRunMassDelete =
         isSuperAdmin ||
         (userRole || '').trim().toUpperCase().replace(/\s+/g, '_') === 'ADMIN';
@@ -272,6 +275,80 @@ export default function GeneralTab() {
                         {savingCompany ? 'GUARDANDO...' : 'GUARDAR DATOS'}
                     </button>
                 </div>
+            </div>
+
+            {/* 2a. CENTRO DE CONTROL — modo por defecto (empresa) */}
+            <div className="rounded-xl border p-8 shadow-sm" style={{ backgroundColor: 'var(--surf)', borderColor: 'var(--border)' }}>
+                <h3 className="text-xl font-black mb-2 flex items-center gap-3" style={{ color: 'var(--txt)' }}>
+                    <div className="p-3 rounded-xl" style={{ backgroundColor: 'var(--surf2)', color: 'var(--company-primary,#6366f1)' }}><Radio size={24}/></div>
+                    CENTRO DE CONTROL
+                </h3>
+                <p className="text-sm mb-6" style={{ color: 'var(--txt3)' }}>
+                    Modo por defecto de la empresa. Con <strong>Modo Rápido</strong>, el CC clásico no monta listeners ni genera alertas (ahorra lecturas Firestore).
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                        type="button"
+                        disabled={!opsPreferReady || savingOpsPrefer}
+                        onClick={async () => {
+                            if (preferModoRapido) return;
+                            setSavingOpsPrefer(true);
+                            try {
+                                await setPreferModoRapido(true);
+                                toast.success('Centro de Control: Modo Rápido (clásico apagado)');
+                            } catch (e: any) {
+                                toast.error(e?.message || 'No se pudo guardar');
+                            } finally {
+                                setSavingOpsPrefer(false);
+                            }
+                        }}
+                        className={`flex items-start gap-3 p-5 rounded-2xl border-2 text-left transition-all active:scale-[0.99] disabled:opacity-50 ${
+                            preferModoRapido
+                                ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 shadow-sm'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-300'
+                        }`}
+                    >
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${preferModoRapido ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-500'}`}>
+                            <Zap size={20} />
+                        </div>
+                        <div>
+                            <p className={`font-black text-sm uppercase ${preferModoRapido ? 'text-emerald-900 dark:text-emerald-100' : 'text-slate-800 dark:text-white'}`}>Modo Rápido</p>
+                            <p className="text-[11px] font-medium mt-0.5 text-slate-500 dark:text-slate-400">Tablero operativo · sin alertas del clásico · menos gasto</p>
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        disabled={!opsPreferReady || savingOpsPrefer}
+                        onClick={async () => {
+                            if (!preferModoRapido) return;
+                            setSavingOpsPrefer(true);
+                            try {
+                                await setPreferModoRapido(false);
+                                toast.success('Centro de Control: modo Clásico activo');
+                            } catch (e: any) {
+                                toast.error(e?.message || 'No se pudo guardar');
+                            } finally {
+                                setSavingOpsPrefer(false);
+                            }
+                        }}
+                        className={`flex items-start gap-3 p-5 rounded-2xl border-2 text-left transition-all active:scale-[0.99] disabled:opacity-50 ${
+                            !preferModoRapido
+                                ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 shadow-sm'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-indigo-300'
+                        }`}
+                    >
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${!preferModoRapido ? 'bg-indigo-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-500'}`}>
+                            <LayoutList size={20} />
+                        </div>
+                        <div>
+                            <p className={`font-black text-sm uppercase ${!preferModoRapido ? 'text-indigo-900 dark:text-indigo-100' : 'text-slate-800 dark:text-white'}`}>Clásico</p>
+                            <p className="text-[11px] font-medium mt-0.5 text-slate-500 dark:text-slate-400">Monitor completo · auto-alertas · más lecturas</p>
+                        </div>
+                    </button>
+                </div>
+                {savingOpsPrefer ? (
+                    <p className="mt-3 text-xs text-slate-400 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Guardando…</p>
+                ) : null}
             </div>
 
             {/* 2b. PORTALES DE ACCESO */}

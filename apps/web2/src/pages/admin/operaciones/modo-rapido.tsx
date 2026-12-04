@@ -92,7 +92,7 @@ import {
   type EarlyWithdrawReplacePolicy,
 } from '@/lib/operaciones/earlyWithdrawPolicy';
 import { empresaCollectionQuery, shouldScopeQueriesToEmpresa } from '@/lib/multiempresa';
-import { readPreferOpsModoRapido, writePreferOpsModoRapido, syncOpsPreferModoRapidoEmpresa } from '@/lib/panelViewPrefs';
+import { usePreferOpsModoRapido } from '@/hooks/usePreferOpsModoRapido';
 import { isRevertAbsenceExpired } from '@/lib/operaciones/revertAbsenceWindow';
 import { arHmOnYmdMs, arYmd } from '@/lib/arClock';
 import { isRestFrancoShift } from '@/hooks/useOperacionesMonitor';
@@ -831,43 +831,53 @@ function useTurnosHoy({
       setLoading(false);
     };
 
-    const clientsQ = empresaCollectionQuery('clients', empresaId, scopeEmpresa);
-    const unsubClients = onSnapshot(clientsQ, (snap) => {
-      objMapRef.current = buildObjMap(snap.docs);
-      const porNombre: Record<string, string> = {};
-      objMapRef.current.forEach((v) => {
-        if (v.name && v.clientName) porNombre[v.name] = v.clientName;
-      });
-      setClientePorObj(porNombre);
-      if (lastTurnosSnapRef.current) applyTurnos(lastTurnosSnapRef.current);
-    });
-
-    // Mapa employeeId → phone normalizado (turnos no traen employeePhone)
-    const empQ = empresaCollectionQuery('empleados', empresaId, scopeEmpresa);
-    const unsubEmps = onSnapshot(empQ, (snap) => {
-      const m = new Map<string, string>();
-      const infoNext: Record<string, EmpleadoRetenInfo> = {};
-      snap.docs.forEach((d) => {
-        const data = d.data() as Record<string, unknown>;
-        const raw = String(data.telefono || data.phone || '').replace(/\D/g, '');
-        const norm = raw.replace(/^549/, '');
-        if (norm) m.set(d.id, norm);
-        const lat = Number(data.lat ?? data.latitude);
-        const lng = Number(data.lng ?? data.longitude);
-        const exp = data.experienciaObjetivos;
-        infoNext[d.id] = {
-          lat: Number.isFinite(lat) ? lat : null,
-          lng: Number.isFinite(lng) ? lng : null,
-          preferredObjectiveId: data.preferredObjectiveId ? String(data.preferredObjectiveId) : null,
-          experienciaObjetivos:
-            exp && typeof exp === 'object' ? (exp as EmpleadoRetenInfo['experienciaObjetivos']) : undefined,
-        };
-      });
-      setEmpInfo(infoNext);
-      phoneMapRef.current = m;
-      setPhones(Array.from(m.values()).filter(Boolean));
-      if (lastTurnosSnapRef.current) applyTurnos(lastTurnosSnapRef.current);
-    });
+    // Catálogos: getDocs + refresh (no onSnapshot permanente — escala mal a 100 objetivos × N operadores).
+    const CATALOG_MS = 5 * 60 * 1000;
+    let cancelled = false;
+    const loadCatalogs = async () => {
+      try {
+        const clientsQ = empresaCollectionQuery('clients', empresaId, scopeEmpresa);
+        const empQ = empresaCollectionQuery('empleados', empresaId, scopeEmpresa);
+        const [clientsSnap, empSnap] = await Promise.all([getDocs(clientsQ), getDocs(empQ)]);
+        if (cancelled) return;
+        objMapRef.current = buildObjMap(clientsSnap.docs);
+        const porNombre: Record<string, string> = {};
+        objMapRef.current.forEach((v) => {
+          if (v.name && v.clientName) porNombre[v.name] = v.clientName;
+        });
+        setClientePorObj(porNombre);
+        const m = new Map<string, string>();
+        const infoNext: Record<string, EmpleadoRetenInfo> = {};
+        empSnap.docs.forEach((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const raw = String(data.telefono || data.phone || '').replace(/\D/g, '');
+          const norm = raw.replace(/^549/, '');
+          if (norm) m.set(d.id, norm);
+          const lat = Number(data.lat ?? data.latitude);
+          const lng = Number(data.lng ?? data.longitude);
+          const exp = data.experienciaObjetivos;
+          infoNext[d.id] = {
+            lat: Number.isFinite(lat) ? lat : null,
+            lng: Number.isFinite(lng) ? lng : null,
+            preferredObjectiveId: data.preferredObjectiveId ? String(data.preferredObjectiveId) : null,
+            experienciaObjetivos:
+              exp && typeof exp === 'object' ? (exp as EmpleadoRetenInfo['experienciaObjetivos']) : undefined,
+          };
+        });
+        setEmpInfo(infoNext);
+        phoneMapRef.current = m;
+        setPhones(Array.from(m.values()).filter(Boolean));
+        if (lastTurnosSnapRef.current) applyTurnos(lastTurnosSnapRef.current);
+      } catch (err) {
+        console.warn('[modo-rapido] catálogos getDocs error:', err);
+      }
+    };
+    void loadCatalogs();
+    const catalogInterval = setInterval(() => { void loadCatalogs(); }, CATALOG_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void loadCatalogs();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     const q = query(
       empresaCollectionQuery('turnos', empresaId, scopeEmpresa),
@@ -888,8 +898,9 @@ function useTurnosHoy({
     );
 
     return () => {
-      unsubClients();
-      unsubEmps();
+      cancelled = true;
+      clearInterval(catalogInterval);
+      document.removeEventListener('visibilitychange', onVisible);
       unsub();
       lastTurnosSnapRef.current = null;
     };
@@ -3546,20 +3557,9 @@ export default function ModoRapidoPage() {
   const [dragObj, setDragObj] = useState<string | null>(null);
   const [dropObj, setDropObj] = useState<string | null>(null);
   const ordenKey = `cosp_mr_orden_v1_${user?.uid || 'anon'}_${empresaId || ''}`;
-  const [preferOpsRapido, setPreferOpsRapido] = useState(false);
+  const { preferModoRapido: preferOpsRapido, setPreferModoRapido } = usePreferOpsModoRapido();
   const undoRef = useRef<Array<{ rowId: string; data: Record<string, unknown> }>>([]);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    const on = readPreferOpsModoRapido(user?.uid);
-    setPreferOpsRapido(on);
-    // Pin viejo solo en localStorage: publicar a la empresa para que Functions corte alertas CC.
-    if (on && empresaId) {
-      void syncOpsPreferModoRapidoEmpresa(empresaId, true).catch((e) =>
-        console.warn('[modo-rapido] sync prefer empresa (boot)', e),
-      );
-    }
-  }, [user?.uid, empresaId]);
 
   const showToast = useCallback((msg: string, color = 'bg-slate-800') => {
     setToast({ msg, color });
@@ -6868,21 +6868,18 @@ export default function ModoRapidoPage() {
             type="button"
             onClick={() => {
               const next = !preferOpsRapido;
-              writePreferOpsModoRapido(user?.uid, next);
-              setPreferOpsRapido(next);
-              void syncOpsPreferModoRapidoEmpresa(empresaId, next).catch((e) =>
-                console.warn('[modo-rapido] sync prefer empresa', e),
-              );
-              showToast(
-                next
-                  ? 'Por defecto: Modo Rápido — sin alertas del CC clásico'
-                  : 'Preferencia quitada: al entrar se abre el clásico (alertas CC activas)',
-                next ? 'bg-emerald-700' : 'bg-slate-700',
-              );
+              void setPreferModoRapido(next).then(() => {
+                showToast(
+                  next
+                    ? 'Empresa: Modo Rápido — CC clásico apagado'
+                    : 'Empresa: CC Clásico activo',
+                  next ? 'bg-emerald-700' : 'bg-slate-700',
+                );
+              }).catch((e) => console.warn('[modo-rapido] sync prefer empresa', e));
             }}
             title={preferOpsRapido
-              ? 'Preferencia activa: Modo Rápido al entrar y sin alertas del CC clásico'
-              : 'Fijar modo rápido por defecto (también silencia alertas del CC clásico)'}
+              ? 'Preferencia empresa: Modo Rápido (clásico apagado). Clic para Clásico.'
+              : 'Preferencia empresa: Clásico. Clic para Modo Rápido.'}
             aria-pressed={preferOpsRapido}
             className={`ml-1 px-1.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-colors ${preferOpsRapido ? 'border-emerald-700 bg-emerald-600 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:text-emerald-700'}`}
           >

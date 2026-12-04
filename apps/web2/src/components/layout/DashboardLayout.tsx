@@ -33,6 +33,7 @@ import { GuardiaPuntajeProvider } from '@/context/GuardiaPuntajeContext';
 import { movilModuleForPath, movilRouteHasMobileVersion } from '@/lib/movil/navItems';
 import { useAusenciasPorRevisar } from '@/hooks/useAusenciasPorRevisar';
 import { opsLandingHref } from '@/lib/panelViewPrefs';
+import { usePreferOpsModoRapido } from '@/hooks/usePreferOpsModoRapido';
 import { firstAllowedAdminPath, moduleKeyForAdminPath } from '@/lib/moduleAccess';
 
 /** Título del header según el módulo (ruta) actual */
@@ -382,10 +383,11 @@ function LayoutInner({ children }: { children: React.ReactNode }) {
   const isEmulatorMode = process.env.NEXT_PUBLIC_USE_EMULATOR === 'true';
   const { compactSidebar } = usePageHeader();
   const { empresa, empresaId } = useEmpresa();
+  const { preferModoRapido } = usePreferOpsModoRapido();
   const [opsNavHref, setOpsNavHref] = useState('/admin/operaciones');
   useEffect(() => {
-    setOpsNavHref(opsLandingHref(user?.uid));
-  }, [user?.uid, router.pathname]);
+    setOpsNavHref(preferModoRapido ? '/admin/operaciones/modo-rapido' : opsLandingHref(user?.uid));
+  }, [user?.uid, router.pathname, preferModoRapido]);
   // Sin permiso de DASHBOARD (u otro módulo): no dejar la URL abierta; ir al primer módulo con VER.
   useEffect(() => {
     if (authLoading || isSuperAdmin || !user) return;

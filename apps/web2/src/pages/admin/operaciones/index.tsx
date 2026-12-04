@@ -25,7 +25,7 @@ import { useStaleBuild } from '@/hooks/useStaleBuild';
 import { useOperatorSession } from '@/hooks/useOperatorSession';
 import { useAuth } from '@/context/AuthContext';
 import { useEmpresa } from '@/context/EmpresaContext';
-import { readPreferOpsModoRapido, writePreferOpsModoRapido, syncOpsPreferModoRapidoEmpresa } from '@/lib/panelViewPrefs';
+import { usePreferOpsModoRapido } from '@/hooks/usePreferOpsModoRapido';
 import { POPUP_STYLES } from '@/components/operaciones/mapStyles';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -1776,7 +1776,6 @@ export default function OperacionesPage() {
     const { empresaId, empresa } = useEmpresa();
     const migracionCompleta = !!(empresa as any)?.migracionCompleta;
     const centroControlEnabled = empresa?.centroControlEnabled !== false;
-    const logic = useOperacionesMonitor(assignedClientId);
     const movil = useMovilMode();
     const session = useOperatorSession();
     const elapsed = useElapsedTime(session.mySession?.startTime || null);
@@ -1790,26 +1789,22 @@ export default function OperacionesPage() {
     const manualGuardiaOn = !session.loading && session.inRoom;
     /** Demo | Auto | Manual — excluyentes a nivel SALA empresa. */
     const [manualAssist, setManualAssist] = useState(true);
-    const [preferOpsRapido, setPreferOpsRapido] = useState(false);
+    const { preferModoRapido: preferOpsRapido, setPreferModoRapido } = usePreferOpsModoRapido();
     useEffect(() => { setManualAssist(readManualAssistPreference()); }, []);
-    useEffect(() => {
-        const on = readPreferOpsModoRapido(user?.uid);
-        setPreferOpsRapido(on);
-        if (on && empresaId) {
-            void syncOpsPreferModoRapidoEmpresa(empresaId, true).catch((e) =>
-                console.warn('[ops] sync prefer empresa (boot)', e),
-            );
-        }
-    }, [user?.uid, empresaId]);
-    // Preferencia: al abrir Operaciones (escritorio) ir directo a modo rápido, salvo ?classic=1.
+    // Preferencia empresa: al abrir Operaciones (escritorio) ir a Modo Rápido, salvo ?classic=1.
     // readMovilMode() sincrónico: useMovilMode arranca en false y redirigiría el celular por error.
     useEffect(() => {
         if (!router.isReady || movil || readMovilMode()) return;
         if (router.query.classic === '1') return;
-        if (!readPreferOpsModoRapido(user?.uid)) return;
+        if (!preferOpsRapido) return;
         void router.replace('/admin/operaciones/modo-rapido');
         // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al listo / preferencia / móvil
-    }, [router.isReady, router.query.classic, user?.uid, movil]);
+    }, [router.isReady, router.query.classic, preferOpsRapido, movil]);
+    // Preferencia empresa = Modo Rápido → CC clásico apagado (sin listeners ni alertas).
+    // Celular y ?classic=1 siguen usando el monitor normal.
+    const classicForced = router.query.classic === '1';
+    const monitorEnabled = movil || classicForced || !preferOpsRapido;
+    const logic = useOperacionesMonitor(assignedClientId, { enabled: monitorEnabled });
     const opsMode = resolveOpsMode({
         modoDemoEnabled: modoDemoActivo,
         hasRoomManual,
@@ -1826,19 +1821,21 @@ export default function OperacionesPage() {
     // Pestaña vieja tras un deploy: sin auto-acciones hasta que recargue.
     const staleBuild = useStaleBuild();
 
+    // Con pin MR el clásico no corre pipeline ni fullAuto (evita novedades + listener PRESENT).
     useAutoMonitor({
-        isActive: centroControlEnabled,
-        pipelineRoutine: opsCaps.pipelineRoutine,
-        fullAuto: opsCaps.fullAuto,
+        isActive: centroControlEnabled && monitorEnabled,
+        pipelineRoutine: opsCaps.pipelineRoutine && monitorEnabled,
+        fullAuto: opsCaps.fullAuto && monitorEnabled,
         empresaId,
         activeOperatorId: session.mySession?.operatorId || null,
-        processedData: logic.processedData,
+        processedData: monitorEnabled ? logic.processedData : [],
     });
 
-    // Auto-inicio de guardia para rol OPERADOR cuando data está lista (no en modo Demo)
+    // Auto-inicio de guardia para rol OPERADOR cuando data está lista (no en modo Demo / no con pin MR)
     const autoStartedRef = useRef(false);
     useEffect(() => {
         if (staleBuild) return;
+        if (!monitorEnabled) return;
         if (!centroControlEnabled) return;
         if (!isCCOperator) return;
         if (modoDemoActivo) return;
@@ -1848,7 +1845,7 @@ export default function OperacionesPage() {
         if (autoStartedRef.current) return;
         autoStartedRef.current = true;
         session.startSession().catch(e => console.warn('[CC auto-start]', e));
-    }, [staleBuild, centroControlEnabled, isCCOperator, modoDemoActivo, logic.isReady, session.loading, session.isMySession]);
+    }, [staleBuild, monitorEnabled, centroControlEnabled, isCCOperator, modoDemoActivo, logic.isReady, session.loading, session.isMySession]);
 
     // Audit log: registra cada vez que el modo automático cambia (operador entra/sale de guardia)
     const prevAutoModeRef = useRef<boolean | null>(null);
@@ -2080,7 +2077,7 @@ export default function OperacionesPage() {
     const [cierreLoading, setCierreLoading] = useState(false);
     const [empNovedades, setEmpNovedades] = useState<any[]>([]);
     // CRONOGRAMA_SIN_PUBLICAR es de Planificación: acá solo una línea agrupada con las que cortan mañana.
-    const cronograma = useCronogramaSinPublicar(empresaId);
+    const cronograma = useCronogramaSinPublicar(empresaId, monitorEnabled);
     const cronogramaAviso = cronograma.resumenOperacion
         ? { texto: cronograma.resumenOperacion.texto, onVista: () => cronograma.marcarVista(cronograma.resumenOperacion!.ids, 'OPERACIONES') }
         : null;
@@ -2090,9 +2087,10 @@ export default function OperacionesPage() {
     const [notifPanelOpen, setNotifPanelOpen] = useState(false);
     const [authorizedAbsences, setAuthorizedAbsences] = useState<any[]>([]);
     const [absencesPanelOpen, setAbsencesPanelOpen] = useState(false);
-    // Refresh key: reconecta listeners al volver de background o recuperar red
+    // Refresh key: solo reconecta listeners del CC clásico cuando está activo (no con pin MR).
     const [listenerRefreshKey, setListenerRefreshKey] = useState(0);
     useEffect(() => {
+        if (!monitorEnabled) return;
         const bump = () => setListenerRefreshKey(k => k + 1);
         const onVisible = () => { if (document.visibilityState === 'visible') bump(); };
         document.addEventListener('visibilitychange', onVisible);
@@ -2101,7 +2099,7 @@ export default function OperacionesPage() {
             document.removeEventListener('visibilitychange', onVisible);
             window.removeEventListener('online', bump);
         };
-    }, []);
+    }, [monitorEnabled]);
 
     const recentAtendidas = useMemo(() =>
         empNovedades.filter(n => n.status === 'ATENDIDA' || n.status === 'atendida').slice(0, 8),
@@ -2109,7 +2107,7 @@ export default function OperacionesPage() {
 
     // Suscripción en tiempo real a convocatorias de cascada (últimas 4h)
     useEffect(() => {
-        if (!empresaId || isExternalMap) return;
+        if (!monitorEnabled || !empresaId || isExternalMap) return;
         const since = Timestamp.fromMillis(Date.now() - 4 * 60 * 60 * 1000);
         const q = query(
             collection(db, 'convocatorias_cobertura'),
@@ -2123,7 +2121,7 @@ export default function OperacionesPage() {
         }, () => {});
         return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [empresaId, isExternalMap]);
+    }, [monitorEnabled, empresaId, isExternalMap]);
 
     const COVERAGE_GRACE_MINUTES = 60; // tiempo de gracia para gestionar cobertura
 
@@ -2188,6 +2186,7 @@ export default function OperacionesPage() {
     }, [empNovedades, logic.processedData, logic.publishStatusMap, logic.servicesSLA]);
 
     useEffect(() => {
+        if (!monitorEnabled || !empresaId) return;
         const since = Timestamp.fromDate(new Date(Date.now() - 48 * 3600 * 1000));
         const scopeEmpresa = shouldScopeQueriesToEmpresa(empresaId, !!(empresa as any)?.migracionCompleta);
         const novedadesQ = scopeEmpresa
@@ -2206,11 +2205,11 @@ export default function OperacionesPage() {
             }
         );
         return () => unsub();
-    }, [empresaId, empresa, listenerRefreshKey]);
+    }, [monitorEnabled, empresaId, empresa, listenerRefreshKey]);
 
     // Convocatorias activas por objetivo — para badge lateral
     useEffect(() => {
-        if (!empresaId) { setActiveConvsByObjective({}); return; }
+        if (!monitorEnabled || !empresaId) { setActiveConvsByObjective({}); return; }
         const q = query(
             collection(db, 'convocatorias_cobertura'),
             where('empresaId', '==', empresaId),
@@ -2225,9 +2224,10 @@ export default function OperacionesPage() {
             setActiveConvsByObjective(byObj);
         });
         return () => unsub();
-    }, [empresaId]);
+    }, [monitorEnabled, empresaId]);
 
     useEffect(() => {
+        if (!monitorEnabled || !empresaId) return;
         const todayStr = new Date().toLocaleDateString('en-CA');
         const normDate = (v: any): string => {
             if (!v) return '';
@@ -2258,7 +2258,7 @@ export default function OperacionesPage() {
             }
         );
         return () => unsub();
-    }, [empresaId, empresa, listenerRefreshKey]);
+    }, [monitorEnabled, empresaId, empresa, listenerRefreshKey]);
 
     // Persiste en localStorage para no re-abrir el modal tras recargar la página
     const ABSENT_ACK_KEY = `ops_absent_ack_${new Date().toLocaleDateString('en-CA')}`;
@@ -2268,6 +2268,7 @@ export default function OperacionesPage() {
     const autoAbsentTriggeredRef = useRef<Set<string>>(_loadAcked());
 
     useEffect(() => {
+        if (!monitorEnabled) return;
         const now = Date.now();
         const newlyAbsent = logic.processedData.filter((s: any) => {
             if (!s.isAbsent || s.absenceType !== 'AA') return false;
@@ -2292,7 +2293,7 @@ export default function OperacionesPage() {
         } else {
             setCoverageData({ isOpen: true, shift: newlyAbsent[0] });
         }
-    }, [logic.processedData, opsCaps.fullAuto]);
+    }, [monitorEnabled, logic.processedData, opsCaps.fullAuto]);
 
     const openHandoverFromNovedad = (novedad: any) => {
         const targetShift = novedad.shiftId
@@ -3795,6 +3796,18 @@ export default function OperacionesPage() {
         [coverageByObjective],
     );
 
+    // Pin MR escritorio: no renderizar el CC clásico (solo redirige; sin alertas ni gasto).
+    if (!movil && preferOpsRapido && !classicForced) {
+        return (
+            <>
+                <Head><title>COSP V1.0 | Modo Rápido</title></Head>
+                <div className="min-h-[40vh] flex items-center justify-center text-sm text-slate-500">
+                    Abriendo Modo Rápido…
+                </div>
+            </>
+        );
+    }
+
     if (movil) {
         const apoyo = session.copilotoSessions.map((item) => item.operatorName).filter(Boolean).join(', ');
         // Supervisión: el mismo Centro de Control del celular, solo lectura.
@@ -4013,18 +4026,15 @@ export default function OperacionesPage() {
                                         type="button"
                                         onClick={() => {
                                             const next = !preferOpsRapido;
-                                            writePreferOpsModoRapido(user?.uid, next);
-                                            setPreferOpsRapido(next);
-                                            void syncOpsPreferModoRapidoEmpresa(empresaId, next).catch((e) =>
-                                                console.warn('[ops] sync prefer empresa', e),
-                                            );
-                                            toast.message(next
-                                                ? 'Por defecto: Modo Rápido — sin alertas del CC clásico'
-                                                : 'Preferencia quitada: al entrar se abre el CC clásico (alertas activas)');
+                                            void setPreferModoRapido(next).then(() => {
+                                                toast.message(next
+                                                    ? 'Empresa: Modo Rápido — CC clásico apagado'
+                                                    : 'Empresa: CC Clásico activo');
+                                            }).catch((e) => console.warn('[ops] sync prefer empresa', e));
                                         }}
                                         title={preferOpsRapido
-                                            ? 'Preferencia activa: Modo Rápido al entrar y sin alertas del CC clásico (clic para quitar)'
-                                            : 'Fijar modo rápido por defecto (también silencia alertas del CC clásico)'}
+                                            ? 'Preferencia empresa: Modo Rápido (clásico apagado). Clic para volver al Clásico.'
+                                            : 'Preferencia empresa: Clásico. Clic para Modo Rápido (apaga alertas/gasto del clásico).'}
                                         aria-pressed={preferOpsRapido}
                                         className={`px-1.5 py-1 font-bold text-[10px] rounded-r-lg border transition-colors flex items-center ${preferOpsRapido ? 'bg-emerald-700 text-white border-emerald-800' : 'bg-white text-emerald-700 border-emerald-600 hover:bg-emerald-50'}`}
                                     >
