@@ -129,7 +129,7 @@ import {
   sumBillableContractHours,
 } from '@/lib/crm/slaBilling';
 import { buildInOperationObjectiveIds, splitHoursByOperation, type ProformaSlaRow } from '@/lib/crm/proformaOperation';
-import { fetchPlanificacionEstadoDoc } from '@/lib/multiempresa';
+import { fetchPublishedObjectiveIdsForMonth } from '@/lib/multiempresa';
 import type { ProformaBillingRow, PurchaseOrder } from '@/lib/crm/slaBilling.types';
 import { purchaseOrderService } from '@/services/purchaseOrderService';
 import { ProformaOcQuickPanel } from '@/components/crm/ProformaOcQuickPanel';
@@ -160,7 +160,6 @@ import {
   isCrmPlannedEligibleShift,
   resolveClientIdForTurno,
   resolveCrmPlannedShiftHours,
-  onlyPublishedObjectiveTurnos,
   sumPlannedHoursForClient,
   groupTurnosByClient,
   buildSlaCodeHoursHintFromServices,
@@ -970,13 +969,7 @@ export default function CRMPage() {
           // clientId de un cliente borrado igual cae en el cliente vigente del CRM.
           const byClient = byClientMetricsFromLedger(book, planMode, clients);
           const { start, end } = getRangeDates();
-          const clientRefsPlan: ClientRef[] = clients.map((c) => ({
-            id: c.id,
-            name: c.name,
-            legalName: c.legalName,
-            objetivos: c.objetivos || [],
-          }));
-          let totalPlanned = planMode === 'draft'
+          const totalPlanned = planMode === 'draft'
             ? official.planDraft
             : planMode === 'both'
               ? official.planPublished + official.planDraft
@@ -1007,7 +1000,7 @@ export default function CRMPage() {
             { empresaId, scopeEmpresa, migracionCompleta },
           );
 
-          // Serie diaria apenas llegan los días (no espera el ajuste de plan).
+          // Serie diaria apenas llegan los días.
           void daysPromise.then((ledgerDays) => {
             if (runId !== metricsRunRef.current) return;
             const dailyTrend = dailyTrendFromLedgerDays(ledgerDays, planMode, rangeYear, rangeMonth + 1);
@@ -1015,51 +1008,9 @@ export default function CRMPage() {
             setCrmTrendSeries(dailyTrend);
           });
 
-          // Ajuste fino de plan publicado (turnos + N estados): en paralelo con SLA; no bloquea el primer paint.
-          const planRefinePromise = (async () => {
-            if (!(planMode === 'published' && start && end)) return totalPlanned;
-            const turnosPlanRaw = await fetchCrmDashboardTurnos(
-              empresaId,
-              scopeEmpresa,
-              start,
-              end,
-              clientRefsPlan,
-              migracionCompleta,
-            );
-            if (runId !== metricsRunRef.current) return totalPlanned;
-            const publishedIdsPlan = new Set<string>();
-            const planObjectiveIds = new Set<string>();
-            for (const c of clientRefsPlan) {
-              for (const o of c.objetivos || []) {
-                const id = String((o as { id?: unknown }).id ?? '').trim();
-                if (id) planObjectiveIds.add(id);
-              }
-            }
-            await Promise.all([...planObjectiveIds].map(async (oid) => {
-              const estado = await fetchPlanificacionEstadoDoc(empresaId, oid, rangeYear, rangeMonth + 1);
-              if (!estado || estado.data.publishedAt == null || estado.data.publishedAt === '') return;
-              publishedIdsPlan.add(oid);
-            }));
-            if (runId !== metricsRunRef.current) return totalPlanned;
-            const turnosPlan = onlyPublishedObjectiveTurnos(turnosPlanRaw, publishedIdsPlan);
-            let nextPlanned = 0;
-            for (const c of clientRefsPlan) {
-              const planned = Math.round(sumPlannedHoursForClient(turnosPlan, c, { start, end }));
-              const row = byClient[c.id] || { sla: 0, planned: 0, real: 0 };
-              row.planned = planned;
-              byClient[c.id] = row;
-              nextPlanned += planned;
-            }
-            return nextPlanned;
-          })();
-
-          const [refinedPlanned, slaRows, ledgerDays] = await Promise.all([
-            planRefinePromise,
-            slaPromise,
-            daysPromise,
-          ]);
+          // El libro ya trae plan publicado oficial: no re-bajar turnos ni N getDoc de estados.
+          const [slaRows, ledgerDays] = await Promise.all([slaPromise, daysPromise]);
           if (runId !== metricsRunRef.current) return;
-          totalPlanned = refinedPlanned;
           const { metrics } = storePeriodMetrics(selectedPeriodKey, byClient);
           const footprint = slaFootprintFromServices(slaRows, start, end);
           const dailyTrend = dailyTrendFromLedgerDays(ledgerDays, planMode, rangeYear, rangeMonth + 1);
@@ -2331,17 +2282,14 @@ export default function CRMPage() {
         const id = normalizeClientObjetivo(o).id;
         if (id) publishIds.add(id);
       }
-      const publishedObjectiveIds = new Set<string>();
-      if (proformaIncludeBorrador) {
-        for (const oid of publishIds) publishedObjectiveIds.add(oid);
-      } else {
-        await Promise.all([...publishIds].map(async (oid) => {
-          const estado = await fetchPlanificacionEstadoDoc(empresaId, oid, proformaYearNum, proformaMonthIndex0 + 1);
-          if (!estado) return;
-          if (estado.data.publishedAt == null || estado.data.publishedAt === '') return;
-          publishedObjectiveIds.add(oid);
-        }));
-      }
+      const publishedObjectiveIds = proformaIncludeBorrador
+        ? new Set(publishIds)
+        : await fetchPublishedObjectiveIdsForMonth(
+            empresaId,
+            publishIds,
+            proformaYearNum,
+            proformaMonthIndex0 + 1,
+          );
       const inOperation = buildInOperationObjectiveIds({
         slas: servicesForProforma as ProformaSlaRow[],
         year: proformaYearNum,

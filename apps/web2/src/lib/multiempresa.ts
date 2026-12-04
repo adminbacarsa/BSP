@@ -5,7 +5,7 @@
  */
 import {
   collection, getDocs, writeBatch, doc, setDoc, getDoc, deleteDoc, updateDoc,
-  query, where, limit, orderBy, Query, CollectionReference, DocumentReference, Timestamp,
+  documentId, query, where, limit, orderBy, Query, CollectionReference, DocumentReference, Timestamp,
 } from 'firebase/firestore';
 import { auth, db, getDb } from './firebase';
 import { objectiveMatchKeys } from './slaPlanningMatch';
@@ -1054,6 +1054,69 @@ export async function fetchPlanificacionEstadoDoc(
     return { id: legacy.id, data: legacy.data() as Record<string, unknown> };
   }
   return null;
+}
+
+/**
+ * Objetivos con cronograma publicado en el mes (1 query tenant + lotes legacy).
+ * Evita N× getDoc al abrir CRM / Prefactura.
+ * Regla: si existe doc tenant, manda ese publishedAt (no hereda legacy).
+ */
+export async function fetchPublishedObjectiveIdsForMonth(
+  empresaId: string,
+  objectiveIds: Iterable<string>,
+  year: number,
+  month: number,
+): Promise<Set<string>> {
+  const wanted = new Set(
+    [...objectiveIds].map((id) => String(id ?? '').trim()).filter(Boolean),
+  );
+  const published = new Set<string>();
+  if (!wanted.size || !String(empresaId ?? '').trim()) return published;
+
+  const emp = String(empresaId).trim();
+  const tenantSeen = new Set<string>();
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'planificacion_estados'),
+        where('empresaId', '==', emp),
+        where('year', '==', year),
+        where('month', '==', month),
+      ),
+    );
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      const parsed = parsePlanificacionEstadoDocId(d.id);
+      const oid = String(data.objectiveId ?? data.objetivoId ?? parsed?.objectiveId ?? '').trim();
+      if (!oid || !wanted.has(oid)) continue;
+      tenantSeen.add(oid);
+      if (data.publishedAt != null && data.publishedAt !== '') published.add(oid);
+    }
+  } catch (err) {
+    console.warn('[planificacion] batch tenant estados', err);
+  }
+
+  const needLegacy = [...wanted].filter((oid) => !tenantSeen.has(oid));
+  for (let i = 0; i < needLegacy.length; i += 30) {
+    const chunk = needLegacy.slice(i, i + 30).map((oid) =>
+      buildPlanificacionEstadoDocId('', oid, year, month),
+    );
+    try {
+      const legSnap = await getDocs(
+        query(collection(db, 'planificacion_estados'), where(documentId(), 'in', chunk)),
+      );
+      for (const d of legSnap.docs) {
+        const data = d.data() as Record<string, unknown>;
+        if (data.publishedAt == null || data.publishedAt === '') continue;
+        const parsed = parsePlanificacionEstadoDocId(d.id);
+        const oid = String(data.objectiveId ?? data.objetivoId ?? parsed?.objectiveId ?? '').trim();
+        if (oid && wanted.has(oid)) published.add(oid);
+      }
+    } catch (err) {
+      console.warn('[planificacion] batch legacy estados', err);
+    }
+  }
+  return published;
 }
 
 /** Estado de publicación: tenant primero; si no hay publishedAt, fallback legacy (cronograma publicado pre-multiempresa). */
