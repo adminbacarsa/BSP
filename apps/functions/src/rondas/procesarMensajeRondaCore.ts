@@ -16,9 +16,11 @@ import {
   buscarSesionActivaPorEmpleado,
   buscarSesionActivaPorPhone,
   cargarRonda,
+  cerrarSesionIncompleta,
   crearSesionDoc,
   listarRondasActivasObjetivo,
   persistirSesionYMarcas,
+  registrarCierreIncompletaLibro,
 } from './rondaSesionPersist';
 import type { RondaSesion } from './rondasTypes';
 import { descargarMediaWaCloud } from './waCloudMedia';
@@ -235,9 +237,11 @@ export async function procesarMensajeRondaCore(
         skip: 'cancel_sin_sesion',
       };
     }
-    await db.collection('ronda_sesiones').doc(activa.id).update({
-      estado: 'CANCELADA',
-      updatedAt: FieldValue.serverTimestamp(),
+    const rondaCancel = await cargarRonda(db, activa.rondaId);
+    await cerrarSesionIncompleta(db, activa.id, {
+      reason: 'MANUAL',
+      nowMs: Date.now(),
+      puntosTotal: rondaCancel ? puntosActivos(rondaCancel).length : null,
     });
     return {
       handled: true,
@@ -359,6 +363,13 @@ export async function procesarMensajeRondaCore(
       canal: 'WA',
     });
     await persistirSesionYMarcas(db, sesion.id!, result.sesion, result.nuevasMarcas);
+    if (result.vencida && result.sesion.estado === 'INCOMPLETA') {
+      await registrarCierreIncompletaLibro(db, sesion.id!, result.sesion, {
+        reason: 'TIMEOUT',
+        nowMs,
+        puntosTotal: puntosActivos(ronda).length,
+      });
+    }
     if (result.nuevasMarcas.length) {
       const names = result.nuevasMarcas.map((m) => m.puntoNombre).join(', ');
       return {
@@ -442,6 +453,13 @@ export async function procesarMensajeRondaCore(
   });
   const nuevas = result.marca ? [result.marca] : [];
   await persistirSesionYMarcas(db, sesion.id!, result.sesion, nuevas);
+  if (result.vencida && result.sesion.estado === 'INCOMPLETA') {
+    await registrarCierreIncompletaLibro(db, sesion.id!, result.sesion, {
+      reason: 'TIMEOUT',
+      nowMs,
+      puntosTotal: puntosActivos(ronda).length,
+    });
+  }
 
   return {
     handled: true,

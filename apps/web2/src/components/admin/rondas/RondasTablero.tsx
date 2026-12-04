@@ -11,7 +11,12 @@ import {
   resumenTiemposRonda,
   tonoEstadoCumplimiento,
 } from '@/lib/rondas/rondasLogic';
-import type { MarcaRondaLite, ObjetivoRonda, SesionActivaTablero } from '@/lib/rondas/rondasTypes';
+import type {
+  MarcaRondaLite,
+  ObjetivoRonda,
+  SesionActivaTablero,
+  SesionHistorialTablero,
+} from '@/lib/rondas/rondasTypes';
 import type { ObjetivoLiteRonda } from '@/services/rondasService';
 
 const TONO_BADGE = {
@@ -32,7 +37,7 @@ const TONO_CARD = {
 } as const;
 
 function fmtHora(ms: number | null): string {
-  if (ms == null) return '—';
+  if (ms == null || ms <= 0) return '—';
   return new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
 }
 
@@ -46,11 +51,33 @@ function tonoTablero(
   return t;
 }
 
+function esSesionIncompleta(estado: string): boolean {
+  const e = String(estado || '').toUpperCase();
+  return e === 'INCOMPLETA' || e === 'CANCELADA' || e === 'VENCIDA';
+}
+
+function etiquetaSesionLog(estado: string): string {
+  const e = String(estado || '').toUpperCase();
+  if (e === 'COMPLETA') return 'Completa';
+  if (e === 'ACTIVA') return 'En curso';
+  if (esSesionIncompleta(e)) return 'Incompleta';
+  return e || '—';
+}
+
+function tonoSesionLog(estado: string): keyof typeof TONO_BADGE {
+  const e = String(estado || '').toUpperCase();
+  if (e === 'COMPLETA') return 'emerald';
+  if (e === 'ACTIVA') return 'indigo';
+  if (esSesionIncompleta(e)) return 'rose';
+  return 'slate';
+}
+
 export default function RondasTablero({
   objectives,
   rondas,
   marcas,
   sesionesActivas = [],
+  sesionesHistorial = [],
   nowMs,
   loading,
   filtro,
@@ -60,6 +87,7 @@ export default function RondasTablero({
   rondas: ObjetivoRonda[];
   marcas: MarcaRondaLite[];
   sesionesActivas?: SesionActivaTablero[];
+  sesionesHistorial?: SesionHistorialTablero[];
   nowMs: number;
   loading?: boolean;
   filtro: string;
@@ -121,15 +149,24 @@ export default function RondasTablero({
       for (const r of row.rondasObj) {
         const res = resumenCumplimientoRonda({ ronda: r, marcas, nowMs });
         const demora = evaluarDemoraRonda({ ronda: r, marcas, nowMs });
-        if (demora || res.estado === 'ATRASADA' || res.estado === 'INCOMPLETA') atencion++;
-        else if (res.estado === 'AL_DIA') alDia++;
+        const rid = String(r.id || '');
+        const ultimaSesion = sesionesHistorial
+          .filter((s) => s.rondaId === rid)
+          .sort((a, b) => b.startedAtMs - a.startedAtMs)[0];
+        const incompletaReciente =
+          !!ultimaSesion
+          && esSesionIncompleta(String(ultimaSesion.estado))
+          && !sesionesActivas.some((s) => s.rondaId === rid && s.expiresAtMs > nowMs);
+        if (demora || res.estado === 'ATRASADA' || res.estado === 'INCOMPLETA' || incompletaReciente) {
+          atencion++;
+        } else if (res.estado === 'AL_DIA') alDia++;
         else if (res.estado === 'PENDIENTE' || res.estado === 'EN_CURSO' || res.estado === 'SIN_PUNTOS') {
           pendientes++;
         }
       }
     }
     return { alDia, atencion, pendientes, total: rows.length };
-  }, [rows, marcas, nowMs]);
+  }, [rows, marcas, nowMs, sesionesHistorial, sesionesActivas]);
 
   const toggleRonda = (id: string) => {
     setAbiertas((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -208,11 +245,9 @@ export default function RondasTablero({
                   const res = resumenCumplimientoRonda({ ronda, marcas, nowMs });
                   const tiempos = resumenTiemposRonda(ronda);
                   const demora = evaluarDemoraRonda({ ronda, marcas, nowMs });
-                  const tono = tonoTablero(res.estado, !!demora);
                   const activos = puntosActivos(ronda);
                   const marcasObj = marcas.filter((m) => m.objectiveId === ronda.objectiveId);
                   const abierta = !!abiertas[rid];
-                  const etiqueta = demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado);
                   const quienes = sesionesActivas
                     .filter(
                       (s) =>
@@ -220,22 +255,45 @@ export default function RondasTablero({
                         && s.expiresAtMs > nowMs,
                     )
                     .sort((a, b) => b.startedAtMs - a.startedAtMs);
+
+                  const historialRonda = sesionesHistorial
+                    .filter((s) => s.rondaId === String(ronda.id || ''))
+                    .sort((a, b) => b.startedAtMs - a.startedAtMs)
+                    .slice(0, 8);
+
+                  const ultimaCerrada = historialRonda.find((s) => String(s.estado) !== 'ACTIVA');
+                  const incompletaReciente =
+                    !quienes.length
+                    && !!ultimaCerrada
+                    && esSesionIncompleta(String(ultimaCerrada.estado));
+
+                  let tono = tonoTablero(res.estado, !!demora);
+                  let etiqueta = demora ? 'Demora' : etiquetaEstadoCumplimiento(res.estado);
+                  if (incompletaReciente && !demora && res.estado !== 'AL_DIA' && res.estado !== 'ATRASADA') {
+                    tono = 'rose';
+                    etiqueta = 'Incompleta';
+                  }
+
                   let quienTxt = quienes
                     .map((s) => s.empleadoNombre)
                     .filter(Boolean)
                     .join(' · ');
                   // Sin sesión ACTIVA: última marca del circuito (libro) si está EN_CURSO.
-                  if (!quienTxt && (res.estado === 'EN_CURSO' || demora)) {
-                    const ultimaConNombre = marcas
-                      .filter(
-                        (m) =>
-                          m.rondaId === String(ronda.id || '')
-                          && m.empleadoNombre
-                          && m.createdAtMs > 0,
-                      )
-                      .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
-                    if (ultimaConNombre?.empleadoNombre) {
-                      quienTxt = ultimaConNombre.empleadoNombre;
+                  if (!quienTxt && (res.estado === 'EN_CURSO' || demora || incompletaReciente)) {
+                    if (ultimaCerrada?.empleadoNombre) {
+                      quienTxt = ultimaCerrada.empleadoNombre;
+                    } else {
+                      const ultimaConNombre = marcas
+                        .filter(
+                          (m) =>
+                            m.rondaId === String(ronda.id || '')
+                            && m.empleadoNombre
+                            && m.createdAtMs > 0,
+                        )
+                        .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+                      if (ultimaConNombre?.empleadoNombre) {
+                        quienTxt = ultimaConNombre.empleadoNombre;
+                      }
                     }
                   }
 
@@ -265,7 +323,9 @@ export default function RondasTablero({
                               {quienTxt}
                               {quienes[0]?.canalInicio
                                 ? ` · ${String(quienes[0].canalInicio).toUpperCase()}`
-                                : ''}
+                                : ultimaCerrada?.canalInicio
+                                  ? ` · ${String(ultimaCerrada.canalInicio).toUpperCase()}`
+                                  : ''}
                             </p>
                           ) : null}
                           <p className="text-[11px] text-slate-600 mt-0.5 font-medium">
@@ -313,6 +373,47 @@ export default function RondasTablero({
                           ) : (
                             <p className="text-[11px] text-slate-400 mt-3">Sin puntos activos.</p>
                           )}
+
+                          <div className="mt-3 rounded-2xl border border-slate-200 bg-white/90 p-3 shadow-sm">
+                            <p className="text-[10px] font-black uppercase tracking-wide text-slate-400 mb-2">
+                              Log de rondas (24 h)
+                            </p>
+                            {!historialRonda.length ? (
+                              <p className="text-[11px] text-slate-400">Sin sesiones registradas hoy.</p>
+                            ) : (
+                              <ul className="space-y-1.5">
+                                {historialRonda.map((s) => {
+                                  const total = activos.length || s.puntosTotal || null;
+                                  const score =
+                                    total != null
+                                      ? `${s.puntosHechos}/${total}`
+                                      : `${s.puntosHechos} pts`;
+                                  const tonoLog = tonoSesionLog(String(s.estado));
+                                  return (
+                                    <li
+                                      key={s.id}
+                                      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-700"
+                                    >
+                                      <span
+                                        className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9px] font-black uppercase ${TONO_BADGE[tonoLog]}`}
+                                      >
+                                        {etiquetaSesionLog(String(s.estado))}
+                                      </span>
+                                      <span className="font-bold text-slate-800">{s.empleadoNombre}</span>
+                                      <span className="text-slate-500">
+                                        {fmtHora(s.startedAtMs)}
+                                        {s.endedAtMs ? `–${fmtHora(s.endedAtMs)}` : ''}
+                                      </span>
+                                      <span className="text-slate-500">{score}</span>
+                                      {s.canalInicio ? (
+                                        <span className="text-slate-400 uppercase">{s.canalInicio}</span>
+                                      ) : null}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>

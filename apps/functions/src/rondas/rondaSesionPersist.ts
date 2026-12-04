@@ -75,7 +75,10 @@ export async function buscarSesionActivaPorPhone(
   let best: (RondaSesion & { id: string }) | null = null;
   for (const d of snap.docs) {
     const data = d.data() as RondaSesion;
-    if (Number(data.expiresAtMs || 0) < now) continue;
+    if (Number(data.expiresAtMs || 0) < now) {
+      void cerrarSesionIncompleta(db, d.id, { reason: 'TIMEOUT', nowMs: now });
+      continue;
+    }
     const row = { ...data, id: d.id };
     if (!best || Number(row.startedAtMs) > Number(best.startedAtMs)) best = row;
   }
@@ -103,7 +106,10 @@ export async function buscarSesionesActivasPorObjetivo(
   const out: Array<RondaSesion & { id: string }> = [];
   for (const d of snap.docs) {
     const data = d.data() as RondaSesion;
-    if (Number(data.expiresAtMs || 0) < now) continue;
+    if (Number(data.expiresAtMs || 0) < now) {
+      void cerrarSesionIncompleta(db, d.id, { reason: 'TIMEOUT', nowMs: now });
+      continue;
+    }
     out.push({ ...data, id: d.id });
   }
   out.sort((a, b) => Number(b.startedAtMs || 0) - Number(a.startedAtMs || 0));
@@ -132,7 +138,10 @@ export async function buscarSesionActivaPorEmpleado(
   let best: (RondaSesion & { id: string }) | null = null;
   for (const d of snap.docs) {
     const data = d.data() as RondaSesion;
-    if (Number(data.expiresAtMs || 0) < now) continue;
+    if (Number(data.expiresAtMs || 0) < now) {
+      void cerrarSesionIncompleta(db, d.id, { reason: 'TIMEOUT', nowMs: now });
+      continue;
+    }
     const row = { ...data, id: d.id };
     if (!best || Number(row.startedAtMs) > Number(best.startedAtMs)) best = row;
   }
@@ -149,8 +158,122 @@ export function sesionToFirestorePatch(sesion: RondaSesion): Record<string, unkn
     marcas: sesion.marcas || [],
     dwellByPunto: sesion.dwellByPunto || {},
     ...(sesion.completedAtMs != null ? { completedAtMs: sesion.completedAtMs } : {}),
+    ...(sesion.endedAtMs != null ? { endedAtMs: sesion.endedAtMs } : {}),
+    ...(sesion.closedReason != null ? { closedReason: sesion.closedReason } : {}),
     updatedAt: FieldValue.serverTimestamp(),
   };
+}
+
+/** Doc idempotente en libro_guardia para el cierre incompleto de una sesión. */
+export function libroCierreIncompletaId(sesionId: string): string {
+  return `ronda_cierre_${String(sesionId || '').trim()}`;
+}
+
+export async function registrarCierreIncompletaLibro(
+  db: FirebaseFirestore.Firestore,
+  sesionId: string,
+  sesion: {
+    empresaId: string;
+    clientId?: string;
+    clientName?: string;
+    objectiveId: string;
+    objectiveName?: string;
+    shiftId?: string;
+    employeeId?: string;
+    empleadoNombre?: string;
+    canalInicio?: string;
+    rondaId: string;
+    rondaNombre?: string;
+    puntosHechos?: string[];
+  },
+  opts: { reason: 'MANUAL' | 'TIMEOUT'; nowMs: number; puntosTotal?: number | null },
+): Promise<void> {
+  const hechos = Array.isArray(sesion.puntosHechos) ? sesion.puntosHechos.length : 0;
+  const total = opts.puntosTotal != null && opts.puntosTotal > 0 ? opts.puntosTotal : null;
+  const score = total != null ? `${hechos}/${total}` : `${hechos} pts`;
+  const motivo = opts.reason === 'TIMEOUT' ? 'tiempo agotado' : 'cerrada en App/WA';
+  const nombre = String(sesion.empleadoNombre || 'Guardia').trim() || 'Guardia';
+  await db
+    .collection('libro_guardia')
+    .doc(libroCierreIncompletaId(sesionId))
+    .set(
+      {
+        type: 'ronda',
+        etiqueta: 'RONDA',
+        gravedad: 'MEDIA',
+        text: `Ronda incompleta · ${score} · ${motivo} · ${nombre}`,
+        empresaId: sesion.empresaId,
+        objectiveId: sesion.objectiveId,
+        clientId: sesion.clientId || '',
+        clientName: sesion.clientName || '',
+        objetivoNombre: sesion.objectiveName || '',
+        shiftId: sesion.shiftId || '',
+        employeeId: sesion.employeeId || '',
+        empleadoNombre: nombre,
+        origen: sesion.canalInicio === 'WA' ? 'WA_RONDA' : 'RONDA_SESION',
+        rondaId: sesion.rondaId,
+        rondaNombre: sesion.rondaNombre || '',
+        rondaSesionId: sesionId,
+        rondaVueltaId: sesionId,
+        validacion: 'INCOMPLETA',
+        sesionEstado: 'INCOMPLETA',
+        closedReason: opts.reason,
+        puntosHechosCount: hechos,
+        ...(total != null ? { puntosTotal: total } : {}),
+        createdAt: FieldValue.serverTimestamp(),
+        createdAtMs: opts.nowMs,
+      },
+      { merge: true },
+    );
+}
+
+/**
+ * Cierra una sesión ACTIVA como INCOMPLETA (Detener App, cancel WA, timeout).
+ * Idempotente si ya no está ACTIVA.
+ */
+export async function cerrarSesionIncompleta(
+  db: FirebaseFirestore.Firestore,
+  sesionId: string,
+  opts: { reason: 'MANUAL' | 'TIMEOUT'; nowMs?: number; puntosTotal?: number | null },
+): Promise<{ ok: boolean; estado: string }> {
+  const id = String(sesionId || '').trim();
+  if (!id) return { ok: false, estado: 'INVALID' };
+  const nowMs = opts.nowMs ?? Date.now();
+  const ref = db.collection(RONDA_SESIONES).doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, estado: 'NOT_FOUND' };
+  const data = snap.data() || {};
+  const estado = String(data.estado || '');
+  if (estado !== 'ACTIVA') return { ok: true, estado };
+
+  await ref.update({
+    estado: 'INCOMPLETA',
+    endedAtMs: nowMs,
+    closedReason: opts.reason,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  await registrarCierreIncompletaLibro(
+    db,
+    id,
+    {
+      empresaId: String(data.empresaId || ''),
+      clientId: data.clientId ? String(data.clientId) : '',
+      clientName: data.clientName ? String(data.clientName) : '',
+      objectiveId: String(data.objectiveId || ''),
+      objectiveName: data.objectiveName ? String(data.objectiveName) : '',
+      shiftId: data.shiftId ? String(data.shiftId) : '',
+      employeeId: data.employeeId ? String(data.employeeId) : '',
+      empleadoNombre: data.empleadoNombre ? String(data.empleadoNombre) : '',
+      canalInicio: data.canalInicio ? String(data.canalInicio) : '',
+      rondaId: String(data.rondaId || ''),
+      rondaNombre: data.rondaNombre ? String(data.rondaNombre) : '',
+      puntosHechos: Array.isArray(data.puntosHechos) ? data.puntosHechos.map(String) : [],
+    },
+    { reason: opts.reason, nowMs, puntosTotal: opts.puntosTotal },
+  );
+
+  return { ok: true, estado: 'INCOMPLETA' };
 }
 
 export async function persistirSesionYMarcas(

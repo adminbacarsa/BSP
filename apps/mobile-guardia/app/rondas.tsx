@@ -275,11 +275,20 @@ function RondasScreenContent() {
         cerrarSesionCompleta('Circuito completo · ronda cerrada');
         return;
       }
-      if (payload.vencida || payload.estado === 'VENCIDA') {
+      if (
+        payload.vencida
+        || payload.estado === 'VENCIDA'
+        || payload.estado === 'INCOMPLETA'
+      ) {
         detenerWatch();
         setSesionId(null);
         setExpiresAtMs(null);
-        setMsg('Sesión vencida');
+        setSesionEstado(payload.estado || 'INCOMPLETA');
+        setMsg(
+          payload.estado === 'INCOMPLETA'
+            ? 'Ronda incompleta (tiempo agotado)'
+            : 'Sesión vencida',
+        );
       }
     } catch (e) {
       setMsg(mapPortalCallableError(e));
@@ -427,8 +436,8 @@ function RondasScreenContent() {
       }
       setSesionId(null);
       setExpiresAtMs(null);
-      setSesionEstado('CANCELADA');
-      setMsg('Ronda detenida');
+      setSesionEstado('INCOMPLETA');
+      setMsg('Ronda incompleta');
     } catch (e) {
       const text = mapPortalCallableError(e);
       setMsg(text);

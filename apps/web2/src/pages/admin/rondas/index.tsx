@@ -12,7 +12,11 @@ import {
   type ObjetivoLiteRonda,
   type ObjetivoRondaDoc,
 } from '@/services/rondasService';
-import type { MarcaRondaLite, SesionActivaTablero } from '@/lib/rondas/rondasTypes';
+import type {
+  MarcaRondaLite,
+  SesionActivaTablero,
+  SesionHistorialTablero,
+} from '@/lib/rondas/rondasTypes';
 import { db, onSnapshotFresh } from '@/lib/firebase';
 import {
   collection,
@@ -36,6 +40,7 @@ export default function RondasPage() {
   const [rondas, setRondas] = useState<ObjetivoRondaDoc[]>([]);
   const [marcas, setMarcas] = useState<MarcaRondaLite[]>([]);
   const [sesionesActivas, setSesionesActivas] = useState<SesionActivaTablero[]>([]);
+  const [sesionesHistorial, setSesionesHistorial] = useState<SesionHistorialTablero[]>([]);
   const [loadingObj, setLoadingObj] = useState(true);
   const [filtro, setFiltro] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -187,6 +192,55 @@ export default function RondasPage() {
     );
   }, [empresaId, canRead, assignedIds, isSuperAdmin, canReadModule]);
 
+  // Historial 24 h: rondas completas / incompletas (quién + horarios).
+  useEffect(() => {
+    if (!empresaId || !canRead) {
+      setSesionesHistorial([]);
+      return;
+    }
+    const desdeMs = Date.now() - 24 * 60 * 60 * 1000;
+    const q = query(
+      collection(db, 'ronda_sesiones'),
+      where('empresaId', '==', empresaId),
+      where('startedAtMs', '>=', desdeMs),
+      orderBy('startedAtMs', 'desc'),
+      limit(200),
+    );
+    return onSnapshotFresh(
+      q,
+      (snap) => {
+        let rows: SesionHistorialTablero[] = snap.docs.map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const hechos = Array.isArray(data.puntosHechos) ? data.puntosHechos.length : 0;
+          const endedRaw = data.endedAtMs ?? data.completedAtMs;
+          const endedAtMs =
+            endedRaw != null && Number(endedRaw) > 0 ? Number(endedRaw) : null;
+          return {
+            id: d.id,
+            rondaId: String(data.rondaId || ''),
+            rondaNombre: String(data.rondaNombre || 'Ronda').trim() || 'Ronda',
+            objectiveId: String(data.objectiveId || ''),
+            empleadoNombre: String(data.empleadoNombre || 'Guardia').trim() || 'Guardia',
+            employeeId: data.employeeId ? String(data.employeeId) : undefined,
+            canalInicio: data.canalInicio ? String(data.canalInicio) : undefined,
+            estado: String(data.estado || ''),
+            startedAtMs: Number(data.startedAtMs) || 0,
+            endedAtMs,
+            puntosHechos: hechos,
+            puntosTotal: null,
+            closedReason: data.closedReason ? String(data.closedReason) : null,
+          };
+        });
+        if (!(isSuperAdmin || canReadModule('OPERATIONS') || !assignedIds.length)) {
+          const set = new Set(assignedIds);
+          rows = rows.filter((s) => set.has(s.objectiveId));
+        }
+        setSesionesHistorial(rows);
+      },
+      () => setSesionesHistorial([]),
+    );
+  }, [empresaId, canRead, assignedIds, isSuperAdmin, canReadModule]);
+
   if (!canRead) {
     return (
       <DashboardLayout>
@@ -259,6 +313,7 @@ export default function RondasPage() {
             rondas={rondas}
             marcas={marcas}
             sesionesActivas={sesionesActivas}
+            sesionesHistorial={sesionesHistorial}
             nowMs={nowMs}
             loading={loadingObj}
             filtro={filtro}

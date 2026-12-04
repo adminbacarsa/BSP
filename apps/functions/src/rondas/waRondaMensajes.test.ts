@@ -42,7 +42,7 @@ describe('mensajes WA ronda', () => {
     assert.match(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /cámara|App COSP/i);
     assert.doesNotMatch(msgRondaIniciada({ rondaNombre: 'Perímetro' }), /COSP-RONDA\|/);
     assert.match(msgYaActiva('Perímetro', 12), /cancelar ronda|ubicaci/i);
-    assert.match(msgRondaCancelada('Perímetro'), /cerrar|inici/i);
+    assert.match(msgRondaCancelada('Perímetro'), /incompleta|inici/i);
     assert.match(msgAyudaRonda(), /cancelar ronda/i);
     assert.match(msgQrIllegibleFoto(), /cámara|App COSP/i);
     assert.doesNotMatch(msgSinTurno(), /Libro/i);

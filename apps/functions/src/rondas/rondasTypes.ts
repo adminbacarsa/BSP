@@ -174,7 +174,17 @@ export interface SesionActivaTablero {
 }
 
 /** Sesión de track GPS/QR en vivo (App o WhatsApp). */
-export type EstadoRondaSesion = 'ACTIVA' | 'COMPLETA' | 'VENCIDA' | 'CANCELADA';
+/** COMPLETA = todos los puntos. INCOMPLETA = cerrada sin terminar (manual o timeout). */
+export type EstadoRondaSesion =
+  | 'ACTIVA'
+  | 'COMPLETA'
+  | 'INCOMPLETA'
+  /** @deprecated Preferir INCOMPLETA (timeout). */
+  | 'VENCIDA'
+  /** @deprecated Preferir INCOMPLETA (cierre manual). */
+  | 'CANCELADA';
+
+export type MotivoCierreRondaSesion = 'MANUAL' | 'TIMEOUT' | 'COMPLETA';
 
 export type CanalRondaSesion = CanalMarcaRonda;
 
@@ -210,6 +220,9 @@ export interface RondaSesion {
   expiresAtMs: number;
   /** Cuando pasó a COMPLETA (todos los puntos). */
   completedAtMs?: number | null;
+  /** Cierre de sesión (completa o incompleta). */
+  endedAtMs?: number | null;
+  closedReason?: MotivoCierreRondaSesion | null;
   lastGpsAtMs?: number | null;
   lastLat?: number | null;
   lastLng?: number | null;

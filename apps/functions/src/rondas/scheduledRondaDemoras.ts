@@ -6,7 +6,14 @@ import * as functions from 'firebase-functions/v1';
 import { FieldValue } from 'firebase-admin/firestore';
 import { evaluarDemoraRonda } from './rondasLogic';
 import type { MarcaRondaLite, ObjetivoRonda } from './rondasTypes';
-import { cleanPuntosRonda, OBJETIVO_RONDAS } from './rondaSesionPersist';
+import {
+  cargarRonda,
+  cerrarSesionIncompleta,
+  cleanPuntosRonda,
+  OBJETIVO_RONDAS,
+  RONDA_SESIONES,
+} from './rondaSesionPersist';
+import { puntosActivos } from './rondasLogic';
 
 const DEDUP_MS = 45 * 60 * 1000;
 
@@ -61,10 +68,41 @@ async function marcasRecientes(
   return out;
 }
 
+async function cerrarSesionesActivasVencidas(
+  db: FirebaseFirestore.Firestore,
+  nowMs: number,
+): Promise<number> {
+  const snap = await db
+    .collection(RONDA_SESIONES)
+    .where('estado', '==', 'ACTIVA')
+    .limit(300)
+    .get();
+  let cerradas = 0;
+  for (const doc of snap.docs) {
+    const data = doc.data() || {};
+    const expiresAtMs = Number(data.expiresAtMs) || 0;
+    if (!expiresAtMs || expiresAtMs > nowMs) continue;
+    let puntosTotal: number | null = null;
+    const rondaId = String(data.rondaId || '').trim();
+    if (rondaId) {
+      const ronda = await cargarRonda(db, rondaId);
+      if (ronda) puntosTotal = puntosActivos(ronda).length;
+    }
+    const res = await cerrarSesionIncompleta(db, doc.id, {
+      reason: 'TIMEOUT',
+      nowMs,
+      puntosTotal,
+    });
+    if (res.estado === 'INCOMPLETA') cerradas += 1;
+  }
+  return cerradas;
+}
+
 export async function runRondaDemorasOnce(
   db: FirebaseFirestore.Firestore,
-): Promise<{ revisadas: number; alertas: number }> {
+): Promise<{ revisadas: number; alertas: number; sesionesCerradas: number }> {
   const nowMs = Date.now();
+  const sesionesCerradas = await cerrarSesionesActivasVencidas(db, nowMs);
   const rondasSnap = await db
     .collection(OBJETIVO_RONDAS)
     .where('activo', '==', true)
@@ -140,7 +178,7 @@ export async function runRondaDemorasOnce(
     alertas += 1;
   }
 
-  return { revisadas, alertas };
+  return { revisadas, alertas, sesionesCerradas };
 }
 
 export const scheduledRondaDemoras = functions
@@ -151,8 +189,10 @@ export const scheduledRondaDemoras = functions
   .onRun(async () => {
     const db = admin.firestore();
     const res = await runRondaDemorasOnce(db);
-    if (res.alertas > 0) {
-      console.log(`[scheduledRondaDemoras] revisadas=${res.revisadas} alertas=${res.alertas}`);
+    if (res.alertas > 0 || res.sesionesCerradas > 0) {
+      console.log(
+        `[scheduledRondaDemoras] revisadas=${res.revisadas} alertas=${res.alertas} sesionesCerradas=${res.sesionesCerradas}`,
+      );
     }
     return null;
   });

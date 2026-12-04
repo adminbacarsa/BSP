@@ -10,12 +10,14 @@ import {
 import {
   buscarSesionActivaPorEmpleado,
   cargarRonda,
+  cerrarSesionIncompleta,
   crearSesionDoc,
   persistirSesionYMarcas,
+  registrarCierreIncompletaLibro,
   resolverPhoneEmpleado,
   rondaDefaultDelObjetivo,
 } from './rondaSesionPersist';
-import { extraerPayloadQrRonda } from './rondasLogic';
+import { extraerPayloadQrRonda, puntosActivos } from './rondasLogic';
 import type { CanalMarcaRonda } from './rondasTypes';
 
 function assertAuth(context: functions.https.CallableContext): string {
@@ -239,6 +241,13 @@ export const rondaSesionGpsTick = functions
       canal,
     });
     await persistirSesionYMarcas(db, sesionId, result.sesion, result.nuevasMarcas);
+    if (result.vencida && result.sesion.estado === 'INCOMPLETA') {
+      await registrarCierreIncompletaLibro(db, sesionId, result.sesion, {
+        reason: 'TIMEOUT',
+        nowMs,
+        puntosTotal: puntosActivos(ronda).length,
+      });
+    }
 
     return {
       ok: true,
@@ -289,8 +298,16 @@ export const rondaSesionQr = functions
       nowMs: Date.now(),
       canal,
     });
+    const nowMs = Date.now();
     const nuevas = result.marca ? [result.marca] : [];
     await persistirSesionYMarcas(db, sesionId, result.sesion, nuevas);
+    if (result.vencida && result.sesion.estado === 'INCOMPLETA') {
+      await registrarCierreIncompletaLibro(db, sesionId, result.sesion, {
+        reason: 'TIMEOUT',
+        nowMs,
+        puntosTotal: puntosActivos(ronda).length,
+      });
+    }
 
     return {
       ok: result.ok,
@@ -312,15 +329,19 @@ export const rondaSesionEnd = functions
     const db = admin.firestore();
     const sesionId = String(data?.sesionId || '').trim();
     if (!sesionId) throw new functions.https.HttpsError('invalid-argument', 'Falta sesionId');
-    const ref = db.collection('ronda_sesiones').doc(sesionId);
-    const snap = await ref.get();
+    const snap = await db.collection('ronda_sesiones').doc(sesionId).get();
     if (!snap.exists) throw new functions.https.HttpsError('not-found', 'Sesión no encontrada');
-    const estado = String(snap.data()?.estado || '');
-    if (estado === 'ACTIVA') {
-      await ref.update({
-        estado: 'CANCELADA',
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+    const dataSesion = snap.data() || {};
+    let puntosTotal: number | null = null;
+    const rondaId = String(dataSesion.rondaId || '').trim();
+    if (rondaId) {
+      const ronda = await cargarRonda(db, rondaId);
+      if (ronda) puntosTotal = puntosActivos(ronda).length;
     }
-    return { ok: true, estado: estado === 'ACTIVA' ? 'CANCELADA' : estado };
+    const cierre = await cerrarSesionIncompleta(db, sesionId, {
+      reason: 'MANUAL',
+      nowMs: Date.now(),
+      puntosTotal,
+    });
+    return { ok: true, estado: cierre.estado };
   });

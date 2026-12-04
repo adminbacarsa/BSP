@@ -29,9 +29,19 @@ export function normPhoneRonda(value: unknown): string {
     .replace(/^0+/, '');
 }
 
+export function sesionCerradaPorTimeout(estado: string | undefined): boolean {
+  return estado === 'INCOMPLETA' || estado === 'VENCIDA';
+}
+
 export function sesionExpirada(sesion: Pick<RondaSesion, 'expiresAtMs' | 'estado'>, nowMs: number): boolean {
-  if (sesion.estado !== 'ACTIVA') return sesion.estado === 'VENCIDA';
+  if (sesion.estado !== 'ACTIVA') return sesionCerradaPorTimeout(String(sesion.estado || ''));
   return nowMs >= Number(sesion.expiresAtMs || 0);
+}
+
+function marcarSesionIncompletaPorTimeout(sesion: RondaSesion, nowMs: number): void {
+  sesion.estado = 'INCOMPLETA';
+  sesion.endedAtMs = nowMs;
+  sesion.closedReason = 'TIMEOUT';
 }
 
 export function modoAceptaGpsSolo(modo: string | undefined): boolean {
@@ -105,6 +115,10 @@ function marcarCompletaSiCorresponde(
     if (sesion.completedAtMs == null) {
       sesion.completedAtMs = nowMs;
     }
+    if (sesion.endedAtMs == null) {
+      sesion.endedAtMs = nowMs;
+    }
+    sesion.closedReason = 'COMPLETA';
   }
 }
 
@@ -131,10 +145,10 @@ export function aplicarTickGps(input: {
   const dwellMs = input.dwellMs != null && input.dwellMs >= 0 ? input.dwellMs : DWELL_GPS_MS;
 
   if (sesion.estado !== 'ACTIVA') {
-    return { sesion, nuevasMarcas, vencida: sesion.estado === 'VENCIDA' };
+    return { sesion, nuevasMarcas, vencida: sesionCerradaPorTimeout(String(sesion.estado)) };
   }
   if (sesionExpirada(sesion, input.nowMs)) {
-    sesion.estado = 'VENCIDA';
+    marcarSesionIncompletaPorTimeout(sesion, input.nowMs);
     return { sesion, nuevasMarcas, vencida: true };
   }
 
@@ -224,11 +238,11 @@ export function aplicarQrSesion(input: {
       sesion,
       validacion: 'QR_INVALIDO',
       mensaje: 'La sesión no está activa',
-      vencida: sesion.estado === 'VENCIDA',
+      vencida: sesionCerradaPorTimeout(String(sesion.estado)),
     };
   }
   if (sesionExpirada(sesion, input.nowMs)) {
-    sesion.estado = 'VENCIDA';
+    marcarSesionIncompletaPorTimeout(sesion, input.nowMs);
     return {
       ok: false,
       sesion,

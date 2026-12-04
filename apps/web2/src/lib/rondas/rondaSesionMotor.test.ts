@@ -9,7 +9,7 @@ import {
   textoIntencionIniciarRonda,
 } from './rondaSesionMotor';
 import { payloadQrPunto } from './rondasLogic';
-import type { ObjetivoRonda } from './rondasTypes';
+import type { ObjetivoRonda, RondaSesion } from './rondasTypes';
 
 const ronda = (): ObjetivoRonda => ({
   id: 'r1',
@@ -58,7 +58,7 @@ const ronda = (): ObjetivoRonda => ({
   ],
 });
 
-function sesionBase(nowMs: number) {
+function sesionBase(nowMs: number): RondaSesion {
   return {
     id: 's1',
     ...draftSesionInicio({
@@ -335,6 +335,7 @@ test('sesión vencida no acepta ticks', () => {
     dwellMs: 0,
   });
   assert.equal(t.vencida, true);
-  assert.equal(t.sesion.estado, 'VENCIDA');
+  assert.equal(t.sesion.estado, 'INCOMPLETA');
+  assert.equal(t.sesion.closedReason, 'TIMEOUT');
   assert.equal(t.nuevasMarcas.length, 0);
 });

@@ -80,8 +80,8 @@ export function msgYaActiva(rondaNombre: string, minutosRestantes: number): stri
 export function msgRondaCancelada(rondaNombre?: string): string {
   const nombre = String(rondaNombre || '').trim();
   return nombre
-    ? `Listo: cerré la ronda «${nombre}». Escribí «ronda» para iniciar otra.`
-    : 'Listo: cerré la ronda activa. Escribí «ronda» para iniciar otra.';
+    ? `Listo: cerré la ronda «${nombre}» como incompleta. Escribí «ronda» para iniciar otra.`
+    : 'Listo: cerré la ronda activa como incompleta. Escribí «ronda» para iniciar otra.';
 }
 
 export function msgRondaIniciada(input: {
