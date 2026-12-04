@@ -15,10 +15,10 @@ import type {
   ValidacionMarcaRonda,
 } from './rondasTypes';
 
-/** Radio GPS a pie (marcación geocerca). */
-export const RADIO_GPS_PIE_M = 2;
+/** Radio GPS a pie (marcación geocerca). Teléfono ~5–15 m de error. */
+export const RADIO_GPS_PIE_M = 10;
 /** Radio GPS moto/auto. */
-export const RADIO_GPS_VEHICULO_M = 10;
+export const RADIO_GPS_VEHICULO_M = 20;
 /** Default al crear punto: a pie. */
 export const RADIO_PUNTO_DEFAULT_M = RADIO_GPS_PIE_M;
 export const QR_RONDA_PREFIX = 'COSP-RONDA';

@@ -124,18 +124,21 @@ test('GPS acepta dentro del radio y rechaza lejos', () => {
   assert.ok(distanciaMetros(-34.6, -58.4, -34.6, -58.4) < 1);
 });
 
-test('radio GPS por medio: pie 2 m / moto-auto 10 m', () => {
+test('radio GPS por medio: pie 10 m / moto-auto 20 m', () => {
   assert.equal(radioGpsPorMedio('PIE'), RADIO_GPS_PIE_M);
   assert.equal(radioGpsPorMedio('MOTO'), RADIO_GPS_VEHICULO_M);
   assert.equal(radioGpsPorMedio('AUTO'), RADIO_GPS_VEHICULO_M);
   const punto = { lat: -34.6, lng: -58.4, radioM: 80 };
-  // ~5 m al norte: a pie fuera, en moto dentro
-  const coords = { lat: -34.599955, lng: -58.4 };
-  const pie = puntoEnRadio(punto, coords, { radioM: RADIO_GPS_PIE_M });
-  const moto = puntoEnRadio(punto, coords, { radioM: RADIO_GPS_VEHICULO_M });
+  // ~5 m al norte: a pie y moto dentro
+  const cerca = { lat: -34.599955, lng: -58.4 };
+  assert.equal(puntoEnRadio(punto, cerca, { radioM: RADIO_GPS_PIE_M }).ok, true);
+  // ~15 m al norte: a pie fuera, en moto dentro
+  const media = { lat: -34.599865, lng: -58.4 };
+  const pie = puntoEnRadio(punto, media, { radioM: RADIO_GPS_PIE_M });
+  const moto = puntoEnRadio(punto, media, { radioM: RADIO_GPS_VEHICULO_M });
   assert.equal(pie.ok, false);
   assert.equal(moto.ok, true);
-  assert.equal(puntoEnRadio({ lat: 0, lng: 0, radioM: 80 }, coords).ok, false);
+  assert.equal(puntoEnRadio({ lat: 0, lng: 0, radioM: 80 }, cerca).ok, false);
 });
 
 test('cumplimiento: pendiente sin marcas, en curso parcial, al día completo', () => {

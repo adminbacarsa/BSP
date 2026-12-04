@@ -267,7 +267,7 @@ test('cascada GPS: un solo punto por tick aunque estén cerca', () => {
     ],
   };
   const s0 = sesionBase(now);
-  // Exacto en A: con radio 80 marcaría los 3; cascada + 2 m solo A.
+  // Exacto en A: con radio 80 marcaría los 3; cascada + radio por medio solo A.
   const t = aplicarTickGps({
     sesion: s0,
     ronda: r,

@@ -69,6 +69,63 @@ export function formatearDistanciaApp(metros: number | null | undefined): string
   return `${(metros / 1000).toFixed(1)} km`;
 }
 
+/** Rumbo geodésico desde A hacia B (0 = norte, 90 = este). */
+export function bearingGradosApp(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const φ1 = toRad(lat1);
+  const φ2 = toRad(lat2);
+  const Δλ = toRad(lng2 - lng1);
+  const y = Math.sin(Δλ) * Math.cos(φ2);
+  const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+  return ((toDeg(Math.atan2(y, x)) % 360) + 360) % 360;
+}
+
+/**
+ * Ángulo relativo para rotar una flecha “hacia arriba = frente del teléfono”.
+ * Null si falta rumbo del dispositivo.
+ */
+export function anguloFlechaAlPuntoApp(
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number },
+  headingDeg: number | null | undefined,
+): number | null {
+  if (headingDeg == null || !Number.isFinite(headingDeg)) return null;
+  const bearing = bearingGradosApp(from.lat, from.lng, to.lat, to.lng);
+  return ((bearing - headingDeg) % 360 + 360) % 360;
+}
+
+/**
+ * Suaviza distancia GPS (EMA) y descarta saltos raros / baja precisión.
+ * Devuelve metros redondeados o null si aún no hay muestra válida.
+ */
+export function suavizarDistanciaGpsApp(input: {
+  rawM: number;
+  prevM: number | null;
+  accuracyM?: number | null;
+}): number | null {
+  const raw = Number(input.rawM);
+  if (!Number.isFinite(raw) || raw < 0) return input.prevM;
+  const acc = input.accuracyM != null ? Number(input.accuracyM) : null;
+  // Lectura muy imprecisa: no pisar un valor bueno previo.
+  if (acc != null && Number.isFinite(acc) && acc > 35 && input.prevM != null) {
+    return input.prevM;
+  }
+  if (input.prevM == null) return Math.round(raw);
+  // Salto brusco (>25 m) con precisión peor que el salto → ignorar.
+  const delta = Math.abs(raw - input.prevM);
+  if (delta > 25 && (acc == null || acc > delta * 0.6)) {
+    return input.prevM;
+  }
+  const alpha = 0.4;
+  return Math.round(alpha * raw + (1 - alpha) * input.prevM);
+}
+
 function parseHoraHhMmApp(raw: string | null | undefined): { h: number; m: number } {
   const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!m) return { h: 0, m: 0 };

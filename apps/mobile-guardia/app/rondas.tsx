@@ -6,6 +6,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePortalAuth } from '../src/context/PortalAuthContext';
@@ -15,12 +16,15 @@ import { heroShift } from '../src/lib/shifts';
 import { getPortalCallables } from '../src/lib/portal';
 import { mapPortalCallableError } from '../src/lib/mapPortalCallableError';
 import {
+  anguloFlechaAlPuntoApp,
   distanciaAlPuntoApp,
   formatearDistanciaApp,
   puntosActivosApp,
+  suavizarDistanciaGpsApp,
   turnoPresenteParaRonda,
   type ObjetivoRondaApp,
 } from '../src/lib/rondaTipos';
+import type { CoordsRonda } from '../src/lib/rondaLocation';
 import { CommandButton } from '../src/components/ui/CommandButton';
 import { CommandCard } from '../src/components/ui/CommandCard';
 import { RequireAuth } from '../src/hooks/useRequireAuth';
@@ -151,11 +155,17 @@ function RondasScreenContent() {
   const [rondaNombreSesion, setRondaNombreSesion] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [coords, setCoords] = useState<CoordsRonda | null>(null);
+  const [distSuaveM, setDistSuaveM] = useState<number | null>(null);
 
   const watchRef = useRef<{ remove: () => void } | null>(null);
   const lastTickRef = useRef(0);
   const sesionIdRef = useRef<string | null>(null);
+  const distSuaveRef = useRef<number | null>(null);
+  const siguienteIdRef = useRef<string | null>(null);
+  const siguientePuntoRef = useRef<{ id: string; lat: number | null; lng: number | null } | null>(
+    null,
+  );
 
   useEffect(() => {
     sesionIdRef.current = sesionId;
@@ -184,6 +194,32 @@ function RondasScreenContent() {
     () => activos.find((p) => !hechosSet.has(p.id)) || null,
     [activos, hechosSet],
   );
+  useEffect(() => {
+    const id = siguientePunto?.id || null;
+    siguientePuntoRef.current = siguientePunto
+      ? { id: siguientePunto.id, lat: siguientePunto.lat, lng: siguientePunto.lng }
+      : null;
+    if (siguienteIdRef.current !== id) {
+      siguienteIdRef.current = id;
+      distSuaveRef.current = null;
+      setDistSuaveM(null);
+    }
+  }, [siguientePunto]);
+
+  const flechaDeg = useMemo(() => {
+    if (!coords || !siguientePunto) return null;
+    const plat = Number(siguientePunto.lat);
+    const plng = Number(siguientePunto.lng);
+    if (!Number.isFinite(plat) || !Number.isFinite(plng) || (plat === 0 && plng === 0)) {
+      return null;
+    }
+    return anguloFlechaAlPuntoApp(
+      { lat: coords.lat, lng: coords.lng },
+      { lat: plat, lng: plng },
+      coords.headingDeg,
+    );
+  }, [coords, siguientePunto]);
+
   const trackActivo = !!sesionId && sesionEstado === 'ACTIVA';
   const presenteEnObjetivo = isPreviewMode || turnoPresenteParaRonda(shift);
   const hayCircuitos = rondas.length > 0;
@@ -255,10 +291,23 @@ function RondasScreenContent() {
       try {
         // expo-location solo al iniciar GPS (import estático puede tumbar /rondas en web).
         const { watchCoordsRonda } = await import('../src/lib/rondaLocation');
-        watchRef.current = await watchCoordsRonda((lat, lng) => {
-          setCoords({ lat, lng });
+        watchRef.current = await watchCoordsRonda((c) => {
+          setCoords(c);
+          const sig = siguientePuntoRef.current;
+          if (sig) {
+            const raw = distanciaAlPuntoApp(sig, c);
+            if (raw != null) {
+              const suave = suavizarDistanciaGpsApp({
+                rawM: raw,
+                prevM: distSuaveRef.current,
+                accuracyM: c.accuracyM,
+              });
+              distSuaveRef.current = suave;
+              setDistSuaveM(suave);
+            }
+          }
           if (sesionIdRef.current !== sid) return;
-          void enviarTick(lat, lng, sid);
+          void enviarTick(c.lat, c.lng, sid);
         });
       } catch (e) {
         setMsg(
@@ -601,7 +650,11 @@ function RondasScreenContent() {
                     const ok = hechosSet.has(p.id);
                     const esSiguiente = !ok && siguientePunto?.id === p.id;
                     const pendiente = !ok && !esSiguiente;
-                    const distM = esSiguiente ? distanciaAlPuntoApp(p, coords) : null;
+                    const distM = esSiguiente
+                      ? distSuaveM != null
+                        ? distSuaveM
+                        : distanciaAlPuntoApp(p, coords)
+                      : null;
                     const borderColor = ok
                       ? palette.success
                       : esSiguiente
@@ -618,6 +671,10 @@ function RondasScreenContent() {
                         : palette.mode === 'darkOps'
                           ? palette.card
                           : '#f8fafc';
+                    const accTxt =
+                      esSiguiente && coords?.accuracyM != null && Number.isFinite(coords.accuracyM)
+                        ? ` · ±${Math.round(coords.accuracyM)} m`
+                        : '';
                     return (
                       <View
                         key={p.id}
@@ -653,13 +710,23 @@ function RondasScreenContent() {
                               }}
                             >
                               {coords
-                                ? `A ${formatearDistanciaApp(distM)} de vos`
+                                ? `A ${formatearDistanciaApp(distM)} de vos${accTxt}`
                                 : trackActivo
                                   ? 'Buscando GPS…'
                                   : 'Iniciá la ronda para ver distancia'}
                             </Text>
                           ) : null}
                         </View>
+                        {esSiguiente && flechaDeg != null ? (
+                          <View style={styles.flechaWrap}>
+                            <Ionicons
+                              name="arrow-up"
+                              size={28}
+                              color={palette.primary}
+                              style={{ transform: [{ rotate: `${flechaDeg}deg` }] }}
+                            />
+                          </View>
+                        ) : null}
                         <Text
                           style={{
                             fontWeight: '800',
@@ -668,6 +735,8 @@ function RondasScreenContent() {
                               : esSiguiente
                                 ? palette.primary
                                 : palette.onSurfaceMuted,
+                            minWidth: 48,
+                            textAlign: 'right',
                           }}
                         >
                           {ok ? 'OK' : esSiguiente ? formatearDistanciaApp(distM) : '—'}
@@ -728,4 +797,5 @@ const styles = StyleSheet.create({
   },
   puntoOrden: { fontSize: 14, fontWeight: '900', width: 22 },
   puntoNombre: { fontSize: 15, fontWeight: '800' },
+  flechaWrap: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
 });
