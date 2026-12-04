@@ -203,6 +203,20 @@ function RondasScreenContent() {
 
   useEffect(() => () => detenerWatch(), [detenerWatch]);
 
+  const cerrarSesionCompleta = useCallback(
+    (mensaje?: string) => {
+      detenerWatch();
+      setSesionId(null);
+      setExpiresAtMs(null);
+      setSesionEstado('COMPLETA');
+      setMsg(mensaje || 'Circuito completo · ronda cerrada');
+      appAlert('Ronda completa', 'Circuito cerrado. La próxima se ve en el botón de Hoy.', [
+        { text: 'Volver', onPress: () => router.back() },
+      ]);
+    },
+    [detenerWatch, router],
+  );
+
   const enviarTick = useCallback(async (lat: number, lng: number, sid: string) => {
     const now = Date.now();
     if (now - lastTickRef.current < TICK_MIN_MS) return;
@@ -220,15 +234,20 @@ function RondasScreenContent() {
       if (payload.nuevasMarcas?.length) {
         setMsg(`Marcado: ${payload.nuevasMarcas.map((m) => m.puntoNombre).join(', ')}`);
       }
-      if (payload.vencida || payload.estado === 'COMPLETA' || payload.estado === 'VENCIDA') {
+      if (payload.estado === 'COMPLETA') {
+        cerrarSesionCompleta('Circuito completo · ronda cerrada');
+        return;
+      }
+      if (payload.vencida || payload.estado === 'VENCIDA') {
         detenerWatch();
-        if (payload.estado === 'COMPLETA') setMsg('Circuito completo');
-        if (payload.vencida || payload.estado === 'VENCIDA') setMsg('Sesión vencida');
+        setSesionId(null);
+        setExpiresAtMs(null);
+        setMsg('Sesión vencida');
       }
     } catch (e) {
       setMsg(mapPortalCallableError(e));
     }
-  }, [detenerWatch]);
+  }, [cerrarSesionCompleta, detenerWatch]);
 
   const iniciarWatch = useCallback(
     async (sid: string) => {
@@ -375,12 +394,11 @@ function RondasScreenContent() {
       if (result.estado) setSesionEstado(result.estado);
       setMsg(result.mensaje);
       if (result.estado === 'COMPLETA') {
-        detenerWatch();
-        setMsg(result.mensaje || 'Circuito completo');
+        cerrarSesionCompleta(result.mensaje || 'Circuito completo · ronda cerrada');
       }
     });
     return () => setRondaScanListener(null);
-  }, [detenerWatch]);
+  }, [cerrarSesionCompleta]);
 
   const onAbrirScanner = () => {
     if (!sesionId) {
@@ -407,8 +425,8 @@ function RondasScreenContent() {
         if (result.estado) setSesionEstado(result.estado);
         setMsg(result.mensaje);
         if (result.estado === 'COMPLETA') {
-          detenerWatch();
-          setMsg(result.mensaje || 'Circuito completo');
+          cerrarSesionCompleta(result.mensaje || 'Circuito completo · ronda cerrada');
+          return;
         }
         if (!result.ok) {
           appAlert('QR', result.mensaje);

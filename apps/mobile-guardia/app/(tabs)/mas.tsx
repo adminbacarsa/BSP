@@ -12,6 +12,8 @@ import { useResponsiveLayout } from '../../src/hooks/useResponsiveLayout';
 import { useConvocatoriasPendientes } from '../../src/hooks/useConvocatoriasPendientes';
 import { useEmployeeShifts } from '../../src/hooks/useEmployeeShifts';
 import { useRondasObjetivo } from '../../src/hooks/useRondasObjetivo';
+import { useUltimasRondasCompletas } from '../../src/hooks/useUltimasRondasCompletas';
+import { useClockNow } from '../../src/hooks/useClockNow';
 import { heroShift } from '../../src/lib/shifts';
 import { etiquetaBotonRondasHoy, turnoPresenteParaRonda } from '../../src/lib/rondaTipos';
 import { checkAndApplyAppUpdate, getAppVersionLabel } from '../../src/lib/appUpdate';
@@ -47,12 +49,21 @@ function MasScreenContent() {
     rondaEmpresaId || null,
     rondaObjectiveId || null,
   );
+  const { lastCompletaMsByRondaId } = useUltimasRondasCompletas(
+    rondaEmpresaId || null,
+    empDocId,
+    rondaObjectiveId || null,
+  );
+  const nowRonda = useClockNow(30_000);
   const mostrarRondasMas =
     !!rondaObjectiveId &&
     turnoPresenteParaRonda(mainShift) &&
     !rondasLoading &&
     rondasObjetivo.length > 0;
-  const labelRondasMas = etiquetaBotonRondasHoy(rondasObjetivo);
+  const labelRondasMas = etiquetaBotonRondasHoy(rondasObjetivo, {
+    nowMs: nowRonda.getTime(),
+    lastCompletaMsByRondaId,
+  });
   const canNovedad = portalFeatures.reportAbsence || portalFeatures.requestLicense;
   const scrollBottomPad = Math.max(insets.bottom, 12) + 16;
   const [updateBusy, setUpdateBusy] = useState(false);

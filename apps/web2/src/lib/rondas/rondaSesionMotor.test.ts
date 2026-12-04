@@ -195,6 +195,36 @@ test('QR marca punto solo-QR y completa con GPS previos', () => {
   assert.equal(gps3.sesion.estado, 'COMPLETA');
 });
 
+test('al completar todos los puntos deja COMPLETA con completedAtMs', () => {
+  const now = 1_700_000_000_000;
+  const r: ObjetivoRonda = {
+    ...ronda(),
+    puntos: [
+      {
+        id: 'solo',
+        nombre: 'Único',
+        orden: 1,
+        activo: true,
+        modo: 'gps',
+        lat: -34.6,
+        lng: -58.4,
+        radioM: 80,
+        qrToken: 'X1',
+      },
+    ],
+  };
+  const t = aplicarTickGps({
+    sesion: sesionBase(now),
+    ronda: r,
+    coords: { lat: -34.6, lng: -58.4 },
+    nowMs: now + 5_000,
+    canal: 'APP',
+    dwellMs: 0,
+  });
+  assert.equal(t.sesion.estado, 'COMPLETA');
+  assert.equal(t.sesion.completedAtMs, now + 5_000);
+});
+
 test('cascada GPS: un solo punto por tick aunque estén cerca', () => {
   const now = 1_700_000_000_000;
   const r: ObjetivoRonda = {

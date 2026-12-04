@@ -23,6 +23,7 @@ export type ObjetivoRondaApp = {
   nombre: string;
   activo: boolean;
   frecuenciaMinutos: number | null;
+  horaInicio?: string | null;
   medioDesplazamiento?: MedioDesplazamientoRondaApp | null;
   puntos: PuntoRondaApp[];
 };
@@ -68,6 +69,75 @@ export function formatearDistanciaApp(metros: number | null | undefined): string
   return `${(metros / 1000).toFixed(1)} km`;
 }
 
+function parseHoraHhMmApp(raw: string | null | undefined): { h: number; m: number } {
+  const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return { h: 0, m: 0 };
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h > 23 || min > 59) return { h: 0, m: 0 };
+  return { h, m: min };
+}
+
+/** Inicio de la 1ª vuelta del día AR (UTC-3 fijo), espejo liviano de web2. */
+export function inicioPrimeraVueltaMsApp(
+  ronda: Pick<ObjetivoRondaApp, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined,
+  nowMs: number,
+): number | null {
+  const freq = Number(ronda?.frecuenciaMinutos);
+  if (!(freq > 0)) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(nowMs));
+  const y = Number(parts.find((p) => p.type === 'year')?.value);
+  const mo = Number(parts.find((p) => p.type === 'month')?.value);
+  const d = Number(parts.find((p) => p.type === 'day')?.value);
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) return null;
+  const hhmm = parseHoraHhMmApp(ronda?.horaInicio || '00:00');
+  return Date.UTC(y, mo - 1, d, hhmm.h + 3, hhmm.m, 0, 0);
+}
+
+/**
+ * Ms hasta que toque la próxima ronda.
+ * 0 = ahora (slot actual sin completar). null = sin frecuencia.
+ */
+export function msHastaProximaRondaApp(input: {
+  ronda: Pick<ObjetivoRondaApp, 'frecuenciaMinutos' | 'horaInicio'> | null | undefined;
+  nowMs: number;
+  lastCompletaMs?: number | null;
+}): number | null {
+  const freqMin = Number(input.ronda?.frecuenciaMinutos);
+  if (!(freqMin > 0)) return null;
+  const freqMs = freqMin * 60_000;
+  const inicio = inicioPrimeraVueltaMsApp(input.ronda, input.nowMs);
+  if (inicio == null) return null;
+  if (input.nowMs < inicio) return inicio - input.nowMs;
+
+  const n = Math.floor((input.nowMs - inicio) / freqMs);
+  const slotStart = inicio + n * freqMs;
+  const slotEnd = slotStart + freqMs;
+  const last = input.lastCompletaMs != null ? Number(input.lastCompletaMs) : null;
+  const hechaEnSlot =
+    last != null && Number.isFinite(last) && last >= slotStart && last < slotEnd;
+
+  if (hechaEnSlot) return Math.max(0, slotEnd - input.nowMs);
+  return 0;
+}
+
+/** "ahora" | "en 12 min" | "en 1 h 5 min" */
+export function formatearFaltaRondaApp(ms: number | null | undefined): string | null {
+  if (ms == null || !Number.isFinite(ms)) return null;
+  if (ms <= 30_000) return 'ahora';
+  const totalMin = Math.max(1, Math.round(ms / 60_000));
+  if (totalMin < 60) return `en ${totalMin} min`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (m === 0) return `en ${h} h`;
+  return `en ${h} h ${m} min`;
+}
+
 export function cleanPuntoRondaApp(raw: Record<string, unknown>, idx: number): PuntoRondaApp {
   const latN = Number(raw.lat);
   const lngN = Number(raw.lng);
@@ -84,16 +154,45 @@ export function cleanPuntoRondaApp(raw: Record<string, unknown>, idx: number): P
   };
 }
 
-/** Texto del botón en Hoy: nombre si hay una; conteo si hay varias. */
+/** Texto del botón en Hoy: nombre + faltante a la próxima. */
 export function etiquetaBotonRondasHoy(
-  rondas: Array<Pick<ObjetivoRondaApp, 'nombre'>>,
+  rondas: Array<
+    Pick<ObjetivoRondaApp, 'id' | 'nombre' | 'frecuenciaMinutos' | 'horaInicio'>
+  >,
+  opts?: {
+    nowMs?: number;
+    lastCompletaMsByRondaId?: Record<string, number | null | undefined>;
+  },
 ): string {
   if (!rondas.length) return 'Rondas';
+  const nowMs = opts?.nowMs ?? Date.now();
+  const map = opts?.lastCompletaMsByRondaId || {};
+
   if (rondas.length === 1) {
-    const nombre = String(rondas[0]?.nombre || '').trim();
-    return nombre || 'Rondas';
+    const r = rondas[0];
+    const nombre = String(r?.nombre || '').trim() || 'Rondas';
+    const falta = formatearFaltaRondaApp(
+      msHastaProximaRondaApp({
+        ronda: r,
+        nowMs,
+        lastCompletaMs: map[String(r.id || '')] ?? null,
+      }),
+    );
+    return falta ? `${nombre} · ${falta}` : nombre;
   }
-  return `Rondas · ${rondas.length}`;
+
+  let mejorMs: number | null = null;
+  for (const r of rondas) {
+    const ms = msHastaProximaRondaApp({
+      ronda: r,
+      nowMs,
+      lastCompletaMs: map[String(r.id || '')] ?? null,
+    });
+    if (ms == null) continue;
+    if (mejorMs == null || ms < mejorMs) mejorMs = ms;
+  }
+  const falta = formatearFaltaRondaApp(mejorMs);
+  return falta ? `Rondas · ${rondas.length} · ${falta}` : `Rondas · ${rondas.length}`;
 }
 
 /** Ronda solo si el turno está fichado presente en el objetivo. */
@@ -115,6 +214,7 @@ export function cleanObjetivoRondaApp(
   const medioRaw = String(data.medioDesplazamiento || '').trim().toUpperCase();
   const medioDesplazamiento =
     medioRaw === 'MOTO' || medioRaw === 'AUTO' || medioRaw === 'PIE' ? medioRaw : undefined;
+  const horaInicioRaw = String(data.horaInicio || '').trim();
   return {
     id,
     empresaId: String(data.empresaId || '').trim(),
@@ -127,6 +227,7 @@ export function cleanObjetivoRondaApp(
       data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
         ? null
         : Number(data.frecuenciaMinutos),
+    ...(horaInicioRaw ? { horaInicio: horaInicioRaw } : {}),
     ...(medioDesplazamiento ? { medioDesplazamiento } : {}),
     puntos: puntosRaw.map((p, i) =>
       cleanPuntoRondaApp((p && typeof p === 'object' ? p : {}) as Record<string, unknown>, i),

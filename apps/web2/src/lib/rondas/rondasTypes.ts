@@ -208,6 +208,8 @@ export interface RondaSesion {
   estado: EstadoRondaSesion;
   startedAtMs: number;
   expiresAtMs: number;
+  /** Cuando pasó a COMPLETA (todos los puntos). */
+  completedAtMs?: number | null;
   lastGpsAtMs?: number | null;
   lastLat?: number | null;
   lastLng?: number | null;

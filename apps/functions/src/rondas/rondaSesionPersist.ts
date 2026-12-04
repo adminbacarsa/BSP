@@ -48,6 +48,10 @@ export async function cargarRonda(
       data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
         ? null
         : Number(data.frecuenciaMinutos),
+    ...(data.horaInicio ? { horaInicio: String(data.horaInicio).trim() } : {}),
+    ...(data.medioDesplazamiento
+      ? { medioDesplazamiento: String(data.medioDesplazamiento).trim().toUpperCase() as ObjetivoRonda['medioDesplazamiento'] }
+      : {}),
     puntos: cleanPuntosRonda(data.puntos),
   };
 }
@@ -144,6 +148,7 @@ export function sesionToFirestorePatch(sesion: RondaSesion): Record<string, unkn
     puntosHechos: sesion.puntosHechos || [],
     marcas: sesion.marcas || [],
     dwellByPunto: sesion.dwellByPunto || {},
+    ...(sesion.completedAtMs != null ? { completedAtMs: sesion.completedAtMs } : {}),
     updatedAt: FieldValue.serverTimestamp(),
   };
 }
@@ -234,6 +239,14 @@ function mapRondaDoc(
       data.frecuenciaMinutos == null || Number(data.frecuenciaMinutos) <= 0
         ? null
         : Number(data.frecuenciaMinutos),
+    ...(data.horaInicio ? { horaInicio: String(data.horaInicio).trim() } : {}),
+    ...(data.medioDesplazamiento
+      ? {
+          medioDesplazamiento: String(data.medioDesplazamiento)
+            .trim()
+            .toUpperCase() as ObjetivoRonda['medioDesplazamiento'],
+        }
+      : {}),
     puntos: cleanPuntosRonda(data.puntos),
   };
   if (!puntosActivos(row).length) return null;

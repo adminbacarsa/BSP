@@ -92,12 +92,19 @@ function clonarSesion(s: RondaSesion): RondaSesion {
   };
 }
 
-function marcarCompletaSiCorresponde(sesion: RondaSesion, ronda: ObjetivoRonda): void {
+function marcarCompletaSiCorresponde(
+  sesion: RondaSesion,
+  ronda: ObjetivoRonda,
+  nowMs: number,
+): void {
   const activos = puntosActivos(ronda);
   if (!activos.length) return;
   const hechos = new Set(sesion.puntosHechos || []);
   if (activos.every((p) => hechos.has(p.id))) {
     sesion.estado = 'COMPLETA';
+    if (sesion.completedAtMs == null) {
+      sesion.completedAtMs = nowMs;
+    }
   }
 }
 
@@ -185,7 +192,7 @@ export function aplicarTickGps(input: {
     }
   }
 
-  marcarCompletaSiCorresponde(sesion, input.ronda);
+  marcarCompletaSiCorresponde(sesion, input.ronda, input.nowMs);
   return { sesion, nuevasMarcas, vencida: false };
 }
 
@@ -305,7 +312,7 @@ export function aplicarQrSesion(input: {
   sesion.marcas.push(marca);
   sesion.puntosHechos.push(match.id);
   if (sesion.dwellByPunto) delete sesion.dwellByPunto[match.id];
-  marcarCompletaSiCorresponde(sesion, input.ronda);
+  marcarCompletaSiCorresponde(sesion, input.ronda, input.nowMs);
 
   return { ok: true, sesion, marca, validacion: res.validacion, vencida: false };
 }

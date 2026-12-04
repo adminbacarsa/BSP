@@ -43,6 +43,7 @@ import { ConvocatoriasBanner } from '../../src/components/ConvocatoriasBanner';
 import { ConsultasDisponibilidadBanner } from '../../src/components/ConsultasDisponibilidadBanner';
 import { useConsultasDisponibilidad } from '../../src/hooks/useConsultasDisponibilidad';
 import { useRondasObjetivo } from '../../src/hooks/useRondasObjetivo';
+import { useUltimasRondasCompletas } from '../../src/hooks/useUltimasRondasCompletas';
 import { etiquetaBotonRondasHoy } from '../../src/lib/rondaTipos';
 import { responderConsultaDisponibilidad } from '../../src/lib/responderConsultaDisponibilidad';
 import { argsPreviewConsulta, textoRespuestaCerrada } from '../../src/lib/consultasDisponibilidadQuery';
@@ -338,12 +339,20 @@ function HoyScreenContent() {
     rondaEmpresaId || null,
     rondaObjectiveId || null,
   );
+  const { lastCompletaMsByRondaId } = useUltimasRondasCompletas(
+    rondaEmpresaId || null,
+    empDocId,
+    rondaObjectiveId || null,
+  );
   const mostrarBotonRondas =
     !!rondaObjectiveId &&
     heroPresent &&
     !rondasObjetivoLoading &&
     rondasObjetivo.length > 0;
-  const labelBotonRondas = etiquetaBotonRondasHoy(rondasObjetivo);
+  const labelBotonRondas = etiquetaBotonRondasHoy(rondasObjetivo, {
+    nowMs: now.getTime(),
+    lastCompletaMsByRondaId,
+  });
   const labRelaxedCheckIn = isEmulatorMode() && objective?.allowRemoteCheckIn === true;
   const etaOverride =
     mainShift && lateEtaByShiftId[mainShift.id] != null ? lateEtaByShiftId[mainShift.id] : null;
