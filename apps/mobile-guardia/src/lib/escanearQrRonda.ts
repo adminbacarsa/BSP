@@ -1,8 +1,7 @@
 /**
  * Escaneo QR sin montar CameraView (en OTA el preview queda negro).
- * Usa el escáner del sistema (Google Code Scanner / DataScanner iOS).
+ * Importa expo-camera solo al tocar Escanear (no al abrir /rondas).
  */
-import { CameraView } from 'expo-camera';
 import { Platform } from 'react-native';
 import { extraerPayloadQrRonda } from './rondaQrPayload';
 
@@ -23,6 +22,8 @@ export async function escanearQrRondaNativo(): Promise<EscanearQrRondaResult> {
   }
 
   try {
+    const { CameraView } = await import('expo-camera');
+
     if (!CameraView.isModernBarcodeScannerAvailable) {
       return {
         ok: false,
@@ -61,7 +62,6 @@ export async function escanearQrRondaNativo(): Promise<EscanearQrRondaResult> {
       void (async () => {
         try {
           await CameraView.launchScanner({ barcodeTypes: ['qr'] });
-          // Android: al leer o cancelar se resuelve. Si canceló sin leer:
           if (!settled) {
             finish({ ok: false, cancelled: true, mensaje: 'Escaneo cancelado.' });
           }

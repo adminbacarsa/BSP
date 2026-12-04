@@ -30,8 +30,6 @@ import { useTheme } from '../src/theme/ThemeContext';
 import { useResponsiveLayout } from '../src/hooks/useResponsiveLayout';
 import { appAlert } from '@/lib/appAlert';
 import { setRondaScanListener } from '../src/lib/rondaScanBridge';
-import { escanearQrRondaNativo } from '../src/lib/escanearQrRonda';
-import { marcarQrRondaSesion } from '../src/lib/marcarQrRondaSesion';
 
 const TICK_MIN_MS = 12_000;
 
@@ -347,10 +345,14 @@ function RondasScreenContent() {
       appAlert('Ronda', 'Primero iniciá la ronda.');
       return;
     }
-    // Preferir escáner nativo acá (sin navegar a CameraView: queda negro en OTA).
+    // expo-camera solo al tocar Escanear (import estático dejaba /rondas en negro).
     void (async () => {
       setBusy(true);
       try {
+        const [{ escanearQrRondaNativo }, { marcarQrRondaSesion }] = await Promise.all([
+          import('../src/lib/escanearQrRonda'),
+          import('../src/lib/marcarQrRondaSesion'),
+        ]);
         const scan = await escanearQrRondaNativo();
         if (!scan.ok) {
           if (!scan.cancelled) {

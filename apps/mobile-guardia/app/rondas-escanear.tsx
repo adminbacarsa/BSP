@@ -3,14 +3,12 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { RequireAuth } from '../src/hooks/useRequireAuth';
 import { CommandButton } from '../src/components/ui/CommandButton';
-import { escanearQrRondaNativo } from '../src/lib/escanearQrRonda';
-import { marcarQrRondaSesion } from '../src/lib/marcarQrRondaSesion';
 import { emitRondaScanResult } from '../src/lib/rondaScanBridge';
 import { appAlert } from '@/lib/appAlert';
 
 /**
- * Puente: NO monta CameraView (queda negro en OTA).
- * Abre el escáner nativo del sistema, marca y vuelve.
+ * Ruta de respaldo. No importa expo-camera al cargar el bundle de /rondas.
+ * Preferí el botón Escanear en /rondas (import dinámico).
  */
 export default function RondasEscanearScreen() {
   return (
@@ -42,16 +40,19 @@ function RondasEscanearContent() {
         return;
       }
 
-      const scan = await escanearQrRondaNativo();
-      if (!scan.ok) {
-        if (!scan.cancelled) {
-          appAlert('Escanear QR', scan.mensaje);
-        }
-        cerrar();
-        return;
-      }
-
       try {
+        const [{ escanearQrRondaNativo }, { marcarQrRondaSesion }] = await Promise.all([
+          import('../src/lib/escanearQrRonda'),
+          import('../src/lib/marcarQrRondaSesion'),
+        ]);
+        const scan = await escanearQrRondaNativo();
+        if (!scan.ok) {
+          if (!scan.cancelled) {
+            appAlert('Escanear QR', scan.mensaje);
+          }
+          cerrar();
+          return;
+        }
         const result = await marcarQrRondaSesion({ sesionId, rawQr: scan.payload });
         emitRondaScanResult(result);
         if (!result.ok) {
